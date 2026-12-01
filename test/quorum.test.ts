@@ -125,7 +125,8 @@ describe("Нажатия по платформам", () => {
     repo.maxUid(1, MAX_UID_BASE);
     db.exec("UPDATE max_users SET created_at = '2026-10-21T10:00:00.000Z'");
     db.exec("INSERT INTO ui_counters (day, key, n) VALUES ('2026-10-20', 'btn:A', 5), ('2026-10-22', 'btn:A', 4)");
-    db.exec(MIGRATIONS[MIGRATIONS.length - 1]!.replace(/ALTER TABLE[^;]+;/g, ""));
+    // Миграция по содержимому, а не «последняя»: после неё дописываются новые.
+    db.exec(MIGRATIONS.find((m) => m.includes("ADD COLUMN n_max"))!.replace(/ALTER TABLE[^;]+;/g, ""));
     expect(repo.countersSince("2026-10-01", "tg")).toEqual([{ key: "btn:A", n: 5 }]);
     expect(repo.countersSince("2026-10-01", "max")).toEqual([]);
     expect(repo.unsplitCountersSince("2026-10-01")).toBe(4);

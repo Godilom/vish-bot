@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-27",
+ "updated": "2026-12-01",
  "groups": [
   {
    "id": "base",
@@ -2369,6 +2369,21 @@
    "status": "progress",
    "review": {
     "claude": "none",
+    "author": "none",
+    "senior": "none"
+   }
+  },
+  {
+   "id": "adr-154",
+   "adr": 154,
+   "date": "2026-12-01",
+   "group": "news",
+   "kind": "feature",
+   "title": "Тайный Санта ВИШ",
+   "text": "На праздники: регистрация по /santa, жеребьёвка и дораспределение, бюджет и место от админа.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
     "author": "none",
     "senior": "none"
    }

@@ -29,6 +29,7 @@ import { groupChatHandlers } from "./handlers/groupChat.js";
 import { chatAdminHandlers } from "./handlers/chatAdmin.js";
 import { recSlotsHandlers } from "./handlers/recSlots.js";
 import { easterHandlers } from "./easter.js";
+import { santaHandlers } from "./santa.js";
 import { isMaxChat, platformOf } from "../max/store.js";
 
 /** Колбэки панелей, которые считаются по кнопкам, а не одной строкой на панель. */
@@ -161,6 +162,8 @@ export function createBot(deps: Deps): Bot<BotContext> {
   bot.use(teacherModeHandlers);
   // Пасхалка: секретная /ershov (ни в одном меню её нет).
   bot.use(easterHandlers);
+  // 🎅 Тайный Санта (сезонный): /santa, кнопка в меню, ФИО и пожелания текстом — до misc, где любой текст — поиск.
+  bot.use(santaHandlers);
   bot.use(sourceHandlers);
   // «🔍 Найти», «🗂 Ещё», «🙋 Поддержка»: до misc — обращение в Министерство
   // Жалоб может быть фото или документом, не только текстом.
@@ -237,6 +240,7 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
   if (deps.ask) common.push({ command: "ask", description: "Спросить про расписание своими словами" });
   common.push({ command: "support", description: "Министерство Жалоб: написать админу" });
   common.push({ command: "suggest", description: "Отправить новость медиа-ВИШ" });
+  common.push({ command: "santa", description: "🎅 Тайный Санта ВИШ" });
   common.push({ command: "soon", description: "Удалить мои данные и начать заново" });
   if (deps.config.POISK) common.push({ command: "poisk", description: "Где студент: глобальный поиск по ФИО" });
   await bot.api.setMyCommands(common);
@@ -265,6 +269,11 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
     { command: "qa", description: "Сценарий болталки: вопрос → ответ" },
     { command: "reply_add", description: "Добавить в сценарий: вопрос => ответ" },
     { command: "chatlimit", description: "Лимиты болталки в группах" },
+    { command: "stata_santa", description: "Тайный Санта: участники, пары, жеребьёвка" },
+    { command: "money", description: "Тайный Санта: бюджет (/money 500)" },
+    { command: "mesto", description: "Тайный Санта: где и когда дарим" },
+    { command: "add", description: "Тайный Санта: у кого ключ от И-105 (/add ФИО, @ник)" },
+    { command: "santa_del", description: "Тайный Санта: убрать участника (/santa_del 3)" },
   ];
   for (const id of deps.config.ADMIN_IDS) {
     try {

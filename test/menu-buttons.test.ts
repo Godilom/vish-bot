@@ -13,8 +13,8 @@ const plain = (kb: unknown): Record<string, unknown> => JSON.parse(JSON.stringif
 const labels = (kb: unknown): string[][] => (plain(kb).keyboard as Array<Array<{ text: string }>>).map((r) => r.map((b) => b.text));
 
 describe("свои кнопки нижнего меню: сборка", () => {
-  it("у кого ничего не выбрано — меню прежнее 2 × 3, тот же отпечаток (никому не придёт «новое меню»)", () => {
-    expect(labels(mainKeyboard())).toEqual([["📅 Сегодня", "📅 Завтра", "🗓 Неделя"], ["🔍 Найти с ИИ", "🗂 Ещё", "🙋 Поддержка"]]);
+  it("у кого ничего не выбрано — меню 2 × 3 (вторая строка «Поддержка · Ещё · Найти»), тот же отпечаток (никому не придёт «новое меню»)", () => {
+    expect(labels(mainKeyboard())).toEqual([["📅 Сегодня", "📅 Завтра", "🗓 Неделя"], ["🙋 Поддержка", "🗂 Ещё", "🔍 Найти с ИИ"]]);
     expect(menuStamp(mainKeyboard("collapsible", null))).toBe(menuStamp(mainKeyboard()));
     // Выбрали ровно то же — это «как у всех».
     expect(normalizeMenu([...DEFAULT_MENU].reverse())).toBeNull();

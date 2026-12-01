@@ -500,7 +500,8 @@ settingsHandlers.command("menu", async (ctx) => {
 /** Что можно вынести вниз: поиск студента и вопрос ИИ — только если они включены у бота. */
 function menuChoices(ctx: BotContext, picked: ReadonlySet<MenuButton>): MenuButton[] {
   // Уже выбранную кнопку показываем, даже если функцию выключили: иначе её не убрать.
-  return MENU_CHOICES.filter((b) => picked.has(b) || ((b !== "poisk" || ctx.deps.config.POISK) && (b !== "ask" || !!ctx.deps.ask)));
+  // «🎅 Тайный Санта» — сезонная: добавляется командой /santa, здесь её можно только убрать.
+  return MENU_CHOICES.filter((b) => picked.has(b) || ((b !== "poisk" || ctx.deps.config.POISK) && (b !== "ask" || !!ctx.deps.ask) && b !== "santa"));
 }
 
 function buttonsText(user: User): string {

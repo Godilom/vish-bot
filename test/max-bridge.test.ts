@@ -169,7 +169,7 @@ const BACK_ROW = [{ type: "callback", text: "◀️ Меню", payload: "mx:menu
 /** Экран меню по умолчанию: кнопки нижнего меню Telegram, нажатие приходит боту подписью. */
 const MENU_ROWS = [
   ["📅 Сегодня", "📅 Завтра", "🗓 Неделя"],
-  ["🔍 Найти с ИИ", "🗂 Ещё", "🙋 Поддержка"],
+  ["🙋 Поддержка", "🗂 Ещё", "🔍 Найти с ИИ"],
 ].map((row) => row.map((text) => ({ type: "callback", text, payload: `mx:t:${text}` })));
 
 type Btn = { type: string; text: string; payload?: string };
@@ -329,6 +329,20 @@ describe("МАКС: один экран и «◀️ Меню»", () => {
     expect(rows.at(-1)).toEqual(BACK_ROW);
     expect(rows.flat().filter((b) => b.payload === "mx:menu")).toHaveLength(1);
     expect(rows.flat().some((b) => b.payload?.startsWith("mx:t:"))).toBe(false);
+  });
+
+  it("🎅 /santa из МАКС: раздел открывается, а в меню вторая строка — «Тайный Санта · Ещё · Поддержка»", async () => {
+    const env = await today7();
+    await env.max.handle(env.bot, textFromMax("/santa"));
+    const texts = posts(env.calls).map((c) => String(c.body?.text));
+    expect(texts.some((t) => t.includes("Тайный Санта в ВИШ"))).toBe(true);
+    expect(env.repo.getUser(env.uid)!.menuButtons).toEqual(["today", "tomorrow", "week", "santa", "more", "complaint"]);
+    env.calls.length = 0;
+    await env.max.handle(env.bot, press("mx:menu", "mid.1"));
+    expect(buttonsOf(puts(env.calls)[0]).map((r) => r.map((b) => b.text))).toEqual([
+      ["📅 Сегодня", "📅 Завтра", "🗓 Неделя"],
+      ["🎅 Тайный Санта", "🗂 Ещё", "🙋 Поддержка"],
+    ]);
   });
 
   it("«◀️ Меню» превращает тот же экран в меню; свои кнопки (🧩) и «скрыто» не мешают", async () => {

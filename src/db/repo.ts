@@ -1133,6 +1133,10 @@ export class Repo {
       this.db.prepare("UPDATE chat_slide_subs SET created_by = 0 WHERE created_by = ?").run(userId);
       for (const sql of [
         "DELETE FROM feature_ideas WHERE user_id = ?",
+        // Тайный Санта: кто дарил этому человеку — остаётся без подопечного
+        // и получит нового при дораспределении (src/santa/draw.ts).
+        "UPDATE santa_players SET recipient_id = NULL WHERE recipient_id = ?",
+        "DELETE FROM santa_players WHERE user_id = ?",
         "DELETE FROM watch_groups WHERE user_id = ?",
         // Подписки на преподавателей: иначе после /soon и нового сообщения они
         // оживали, и вечерние напоминания приходили снова.

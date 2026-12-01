@@ -1,0 +1,519 @@
+/**
+ * 🎅 Тайный Санта ВИШ (решение 154): сезонный раздел бота на праздники.
+ *
+ * Путь участника: /santa (или кнопка «🎅 Тайный Санта», которую /santa ставит
+ * во вторую строку меню) → «✍️ Участвовать» → ФИО (если бот знает человека —
+ * подставляет и спрашивает «это ты?») → пожелания → «✅ Да, всё верно».
+ * Регистрация хранится в базе с первого шага: перезапуск бота её не теряет.
+ *
+ * Админ (ADMIN_IDS): /money 500 — бюджет, /mesto 18.12, 17:00, И-105 — где и
+ * когда дарим, /add Вася Пукин, @vasya — у кого ключ от И-105, /stata_santa —
+ * кто записался, что хочет и кто кому дарит, там же «🎲 Распределить»;
+ * /santa_del 3 — убрать участника (номер из /stata_santa). Жеребьёвку можно
+ * запускать повторно: она только раздаёт пары тем, кто без пары (записался
+ * позже или чей подопечный выбыл), готовые пары не трогает (src/santa/draw.ts).
+ *
+ * Работает и в МАКС: те же кнопки и команды через мост src/max/.
+ */
+import { Composer, InlineKeyboard } from "grammy";
+import type { Api } from "grammy";
+import type { BotContext } from "./context.js";
+import { clearPending, setPending, takePending } from "./context.js";
+import { BTN, menuFor, menuWithSanta, menuWithoutSanta, normalizeMenu } from "./keyboards.js";
+import { esc } from "../schedule/format.js";
+import { normalizeHandle } from "../students/known.js";
+import { SantaStore, type SantaPlayer } from "../santa/store.js";
+import { planDraw, unpairedCount } from "../santa/draw.js";
+import { chunkBlocks } from "./handlers/calFeeds.js";
+import { logger } from "../logger.js";
+
+export const santaHandlers = new Composer<BotContext>();
+
+/** Беседа участников: пока бюджет и место не заданы, обсуждают там. */
+export const SANTA_CHAT_URL = "https://t.me/+3m--pw0lJLo2ZjEy";
+const ROOM = "И-105";
+const NAME_MAX = 100;
+const WISHES_MAX = 1000;
+/** Ожидание ФИО и пожеланий: регистрацию не торопим. */
+const PENDING_TTL = 30 * 60_000;
+
+const store = (ctx: BotContext): SantaStore => new SantaStore(ctx.deps.repo.db);
+const discussed = `обсуждается в <a href="${SANTA_CHAT_URL}">беседе по Тайному Санте</a>`;
+
+export function moneyLine(s: SantaStore): string {
+  const rub = s.money();
+  return `💰 Бюджет подарка: ${rub ? `<b>${rub} ₽</b>` : discussed}`;
+}
+
+export function placeLine(s: SantaStore): string {
+  const place = s.place();
+  return `Дарение подарков пройдёт:\n🕓 ${place ? `<b>${esc(place)}</b>` : discussed}`;
+}
+
+const TREE_LINE = `🎄 Подарки можно оставлять под ёлкой в ${ROOM}.`;
+
+/** «Что такое Тайный Санта»: правила, бюджет, где и когда. */
+export function whatText(s: SantaStore): string {
+  return [
+    "🎅 <b>Что такое Тайный Санта</b>",
+    "",
+    "Когда зарегистрируются все участники, я проведу волшебную жеребьёвку.",
+    "",
+    "Тебе достанется 🦸‍♀️ подопечный, которому к оговоренной дате нужно принести или отправить классный подарок 🎁",
+    "",
+    "А кто-то станет твоим личным 🎅 Тайным Сантой и подготовит подарочек специально для тебя.",
+    "",
+    moneyLine(s),
+    "",
+    placeLine(s),
+    TREE_LINE,
+  ].join("\n");
+}
+
+/** «Как попасть в И-105»: накануне или по ключу у тех, у кого есть доступ. */
+export function roomText(s: SantaStore): string {
+  const holders = s.keyHolders();
+  const list = holders.length ? holders.map((h) => `• ${esc(h.name)}${h.username ? ` - @${esc(h.username)}` : ""}`).join("\n") : "<i>Список пока пуст.</i>";
+  return [`🚪 <b>Как попасть в ${ROOM}</b>`, "", `Оставить подарок в ${ROOM} можно накануне собрания или же попросив ключ у тех, кто имеет доступ к коворкингу:`, "", list].join("\n");
+}
+
+const backKb = (): InlineKeyboard => new InlineKeyboard().text("◀️ Тайный Санта", "sa:home");
+
+function inMenu(ctx: BotContext): boolean {
+  return !!normalizeMenu(ctx.user.menuButtons)?.includes("santa");
+}
+
+/** Главный экран: регистрация или «ты в игре» с подопечным. */
+function homeView(ctx: BotContext): { text: string; kb: InlineKeyboard } {
+  const s = store(ctx);
+  const me = s.player(ctx.user.id);
+  const kb = new InlineKeyboard();
+  let text: string;
+  if (!me?.done) {
+    text = ["Приветствую хороших мальчиков и девочек, хоу-хоу-хоу! 🎅", "Здесь — регистрация в игре <b>Тайный Санта в ВИШ</b>.", "", moneyLine(s), placeLine(s)].join("\n");
+    kb.text(me ? "✍️ Продолжить регистрацию" : "✍️ Участвовать", "sa:join").row();
+  } else {
+    const to = me.recipientId != null ? s.player(me.recipientId) : null;
+    text = [
+      `🎅 Ты в игре как <b>${esc(me.name)}</b>.`,
+      `Твои пожелания: ${me.wishes ? esc(me.wishes) : "—"}`,
+      "",
+      to ? `🎁 Твой подопечный: <b>${esc(to.name)}</b>\nЕго пожелания: ${to.wishes ? esc(to.wishes) : "не указаны"}` : "Жеребьёвка ещё впереди: я напишу, кто твой подопечный.",
+      "",
+      moneyLine(s),
+      placeLine(s),
+      TREE_LINE,
+    ].join("\n");
+    kb.text("✏️ Изменить пожелания", "sa:wish").row();
+  }
+  kb.text("❓ Что такое Тайный Санта?", "sa:what").row();
+  kb.text(`🚪 Как попасть в ${ROOM}`, "sa:room").row();
+  if (inMenu(ctx)) kb.text("↩️ Убрать Санту из меню", "sa:unmenu");
+  return { text, kb };
+}
+
+/** Экран на месте сообщения с кнопками; не вышло — новым сообщением. */
+async function show(ctx: BotContext, text: string, kb: InlineKeyboard): Promise<void> {
+  const opts = { parse_mode: "HTML" as const, reply_markup: kb, link_preview_options: { is_disabled: true } };
+  if (ctx.callbackQuery) {
+    try {
+      await ctx.editMessageText(text, opts);
+      return;
+    } catch {
+      /* тот же текст или сообщение старое — шлём новое */
+    }
+  }
+  await ctx.reply(text, opts);
+}
+
+async function openHome(ctx: BotContext): Promise<void> {
+  const { text, kb } = homeView(ctx);
+  await show(ctx, text, kb);
+}
+
+/** Имя, которое бот уже знает: ФИО преподавателя или из файла старост (если человек не просил анонимности). */
+export function knownName(ctx: BotContext): string | null {
+  if (ctx.user.teacherMode && ctx.user.teacherName) return ctx.user.teacherName;
+  if (ctx.user.anon) return null;
+  return ctx.deps.known?.byUsername(ctx.user.username)?.name ?? null;
+}
+
+async function askName(ctx: BotContext, again = false): Promise<void> {
+  setPending(ctx.deps, ctx.user.id, { kind: "santa-name" }, PENDING_TTL);
+  const text = again
+    ? "Напиши своё ФИО:"
+    : ["🆔 Напиши своё ФИО, чтобы каждый Санта мог понять, кто ты такой.", "", moneyLine(store(ctx)), "", placeLine(store(ctx))].join("\n");
+  await show(ctx, text, backKb());
+}
+
+async function askWishes(ctx: BotContext): Promise<void> {
+  setPending(ctx.deps, ctx.user.id, { kind: "santa-wishes" }, PENDING_TTL);
+  await show(
+    ctx,
+    ["А теперь подскажи своему Санте, как тебя порадовать.", "Напиши мне свои сокровенные мечты. Может, ты хочешь что-то особенное?", "", "Или просто напиши, что готов получить сюрприз 🎁"].join("\n"),
+    backKb(),
+  );
+}
+
+// ---------- вход ----------
+
+/** /santa: Санта встаёт в меню (вторая строка «🎅 Тайный Санта · 🗂 Ещё · 🙋 Поддержка») и открывается раздел. */
+santaHandlers.command("santa", async (ctx) => {
+  const next = menuWithSanta(ctx.user.menuButtons);
+  if (!inMenu(ctx)) {
+    ctx.deps.repo.updateUser(ctx.user.id, { menuButtons: next });
+    ctx.user.menuButtons = next;
+    if (ctx.user.menuMode !== "hidden") await ctx.reply(`🎄 Кнопка «${BTN.santa}» теперь в меню внизу.`, { reply_markup: menuFor(ctx.user) });
+  }
+  await openHome(ctx);
+});
+
+santaHandlers.hears(BTN.santa, openHome);
+
+santaHandlers.callbackQuery("sa:home", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  clearPending(ctx.deps, ctx.user.id);
+  await openHome(ctx);
+});
+
+santaHandlers.callbackQuery("sa:what", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await show(ctx, whatText(store(ctx)), backKb());
+});
+
+santaHandlers.callbackQuery("sa:room", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await show(ctx, roomText(store(ctx)), backKb());
+});
+
+santaHandlers.callbackQuery("sa:unmenu", async (ctx) => {
+  const next = menuWithoutSanta(ctx.user.menuButtons);
+  ctx.deps.repo.updateUser(ctx.user.id, { menuButtons: next });
+  ctx.user.menuButtons = next;
+  await ctx.answerCallbackQuery({ text: "Убрал Санту из меню. Вернуть — /santa" });
+  if (ctx.user.menuMode !== "hidden") await ctx.reply("Меню как раньше 👇 Вернуть Санту — /santa", { reply_markup: menuFor(ctx.user) });
+  await openHome(ctx);
+});
+
+// ---------- регистрация ----------
+
+santaHandlers.callbackQuery("sa:join", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  const me = store(ctx).player(ctx.user.id);
+  // Начал и бросил — продолжаем с того места, где остановился.
+  if (me && !me.done) return me.wishes ? confirmWishes(ctx, me.wishes) : askWishes(ctx);
+  if (me?.done) return openHome(ctx);
+  const known = knownName(ctx);
+  if (!known) return askName(ctx);
+  await show(
+    ctx,
+    `Записать тебя как <b>${esc(known)}</b>?`,
+    new InlineKeyboard().text("✅ Да, это я", "sa:name:known").row().text("✏️ Другое имя", "sa:name:edit").row().text("◀️ Тайный Санта", "sa:home"),
+  );
+});
+
+santaHandlers.callbackQuery("sa:name:known", async (ctx) => {
+  const known = knownName(ctx);
+  if (!known) {
+    await ctx.answerCallbackQuery();
+    return askName(ctx);
+  }
+  store(ctx).setName(ctx.user.id, known);
+  await ctx.answerCallbackQuery({ text: "Окаюшки, записал" });
+  await askWishes(ctx);
+});
+
+santaHandlers.callbackQuery("sa:name:edit", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await askName(ctx, true);
+});
+
+santaHandlers.callbackQuery("sa:name:ok", async (ctx) => {
+  const me = store(ctx).player(ctx.user.id);
+  await ctx.answerCallbackQuery(me ? { text: "Окаюшки, записал" } : undefined);
+  if (!me) return askName(ctx);
+  if (me.done) return openHome(ctx);
+  await askWishes(ctx);
+});
+
+santaHandlers.callbackQuery("sa:wish", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!store(ctx).player(ctx.user.id)) return askName(ctx);
+  await askWishes(ctx);
+});
+
+async function confirmWishes(ctx: BotContext, wishes: string): Promise<void> {
+  setPending(ctx.deps, ctx.user.id, { kind: "santa-wishes" }, PENDING_TTL);
+  await show(
+    ctx,
+    `Твои пожелания:\n\n${esc(wishes)}\n\nВсё верно? Если нет — просто напиши заново.`,
+    new InlineKeyboard().text("✅ Да, всё верно", "sa:w:ok").row().text("✏️ Изменить", "sa:wish"),
+  );
+}
+
+santaHandlers.callbackQuery("sa:w:ok", async (ctx) => {
+  const s = store(ctx);
+  const me = s.player(ctx.user.id);
+  if (!me?.wishes) {
+    await ctx.answerCallbackQuery();
+    return me ? askWishes(ctx) : askName(ctx);
+  }
+  clearPending(ctx.deps, ctx.user.id);
+  if (me.done) {
+    await ctx.answerCallbackQuery({ text: "Обновил пожелания" });
+    // Санта этого человека уже знает старые пожелания — сообщаем новые.
+    const santa = s.santaOf(me.userId);
+    if (santa) await notify(ctx.api, santa.userId, `🎅 Твой подопечный <b>${esc(me.name)}</b> обновил пожелания:\n\n${esc(me.wishes)}`);
+    return openHome(ctx);
+  }
+  s.finish(ctx.user.id);
+  await ctx.answerCallbackQuery();
+  await show(
+    ctx,
+    [
+      "Отлично! Регистрация завершена 🎁",
+      "",
+      moneyLine(s),
+      "",
+      placeLine(s),
+      TREE_LINE,
+      "",
+      "Как только все зарегистрируются, я проведу жеребьёвку и сообщу, кто твой подопечный!",
+    ].join("\n"),
+    new InlineKeyboard().text(`🚪 Как попасть в ${ROOM}`, "sa:room").row().text("◀️ Тайный Санта", "sa:home"),
+  );
+});
+
+/** ФИО и пожелания текстом — только пока бот их ждёт. */
+santaHandlers.on("message:text", async (ctx, next) => {
+  const p = takePending(ctx.deps, ctx.user.id);
+  if (p?.kind !== "santa-name" && p?.kind !== "santa-wishes") return next();
+  const text = p.kind === "santa-name" ? ctx.msg.text.trim().replace(/\s+/g, " ") : ctx.msg.text.trim();
+  const s = store(ctx);
+  if (p.kind === "santa-name") {
+    if (text.length < 2 || text.length > NAME_MAX) return void (await ctx.reply(`ФИО — от 2 до ${NAME_MAX} символов. Напиши ещё раз:`));
+    s.setName(ctx.user.id, text);
+    setPending(ctx.deps, ctx.user.id, { kind: "santa-name" }, PENDING_TTL);
+    const done = s.player(ctx.user.id)?.done;
+    await ctx.reply(`<b>${esc(text)}</b> — это твоё имя?\n\nМне запомнить тебя так? Если всё ок, смело жми «Да». Не нравится — просто напиши новое.`, {
+      parse_mode: "HTML",
+      reply_markup: new InlineKeyboard().text("✅ Да", done ? "sa:home" : "sa:name:ok").row().text("✏️ Изменить имя", "sa:name:edit"),
+    });
+    return;
+  }
+  if (!text || text.length > WISHES_MAX) return void (await ctx.reply(`Пожелания — до ${WISHES_MAX} символов. Напиши покороче:`));
+  if (!s.player(ctx.user.id)) return askName(ctx);
+  s.setWishes(ctx.user.id, text);
+  await confirmWishes(ctx, text);
+});
+
+// ---------- админ ----------
+
+const admin = santaHandlers.filter((ctx) => ctx.isAdmin);
+
+async function notify(api: Api, userId: number, text: string): Promise<boolean> {
+  try {
+    await api.sendMessage(userId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+    return true;
+  } catch (err) {
+    logger.info({ userId, err: String(err) }, "santa: message not delivered");
+    return false;
+  }
+}
+
+/** «/money 500», «/money 1 000 ₽» → 500, 1000. */
+export function parseMoney(raw: string): number | null {
+  const digits = raw.replace(/[\s ₽рубляеР.]/g, "");
+  if (!/^\d{1,7}$/.test(digits)) return null;
+  const n = Number(digits);
+  return n > 0 ? n : null;
+}
+
+admin.command("money", async (ctx) => {
+  const s = store(ctx);
+  const arg = String(ctx.match ?? "").trim();
+  if (!arg) return void (await ctx.reply(`${moneyLine(s)}\n\nПоменять: <code>/money 500</code>`, { parse_mode: "HTML", link_preview_options: { is_disabled: true } }));
+  const rub = parseMoney(arg);
+  if (!rub) return void (await ctx.reply("Нужно число рублей: /money 500"));
+  s.setMoney(rub);
+  await ctx.reply(`Готово. ${moneyLine(s)}`, { parse_mode: "HTML" });
+});
+
+admin.command("mesto", async (ctx) => {
+  const s = store(ctx);
+  const arg = String(ctx.match ?? "").trim();
+  if (!arg) return void (await ctx.reply(`${placeLine(s)}\n\nПоменять: <code>/mesto 18 декабря, 17:00, ${ROOM} Коворкинг ВИШ</code>`, { parse_mode: "HTML", link_preview_options: { is_disabled: true } }));
+  if (arg.length > 300) return void (await ctx.reply("Слишком длинно: до 300 символов."));
+  s.setPlace(arg);
+  await ctx.reply(`Готово.\n${placeLine(s)}`, { parse_mode: "HTML" });
+});
+
+/** «Вася Пукин, @vasya», «Вася Пукин - @vasya», «Вася Пукин @vasya» → имя и ник. */
+export function parseKeyHolder(raw: string): { name: string; username: string | null } | null {
+  const t = raw.trim().replace(/\s+/g, " ");
+  // Ник — последним словом и только явно: через «@» или после запятой/тире.
+  const m = /^(.+?)\s*(?:[,;—–-]\s*@?|@)([A-Za-z0-9_]{4,32})$/.exec(t);
+  const username = m ? normalizeHandle(m[2]) : null;
+  const name = (username ? m![1]! : t).replace(/[\s,;—–-]+$/, "").trim();
+  if (!name || name.length > NAME_MAX) return null;
+  return { name, username };
+}
+
+function keysView(s: SantaStore): { text: string; kb: InlineKeyboard } {
+  const kb = new InlineKeyboard();
+  s.keyHolders().forEach((h, i) => {
+    if (i && i % 2 === 0) kb.row();
+    kb.text(`❌ ${h.name}`.slice(0, 60), `sa:key:del:${h.id}`);
+  });
+  return { text: `${roomText(s)}\n\nДобавить: <code>/add Вася Пукин, @vasya</code>. Убрать — кнопкой ниже.`, kb };
+}
+
+admin.command("add", async (ctx) => {
+  const s = store(ctx);
+  const arg = String(ctx.match ?? "").trim();
+  if (arg) {
+    const kh = parseKeyHolder(arg);
+    if (!kh) return void (await ctx.reply("Формат: /add Вася Пукин, @vasya"));
+    s.addKeyHolder(kh.name, kh.username);
+  }
+  const { text, kb } = keysView(s);
+  await ctx.reply(arg ? `Добавил.\n\n${text}` : text, { parse_mode: "HTML", reply_markup: kb });
+});
+
+admin.callbackQuery(/^sa:key:del:(\d+)$/, async (ctx) => {
+  const s = store(ctx);
+  const ok = s.removeKeyHolder(Number(ctx.match[1]));
+  await ctx.answerCallbackQuery({ text: ok ? "Убрал" : "Уже убран" });
+  const { text, kb } = keysView(s);
+  await show(ctx, text, kb);
+});
+
+function fmtWhen(iso: string): string {
+  return new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)).replace(",", "");
+}
+
+/** /stata_santa: кто записался, что хочет, когда; после жеребьёвки — кто кому дарит. */
+export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPlayer[]; unpaired: number; done: number } {
+  const players = s.players();
+  const byId = new Map(players.map((p) => [p.userId, p]));
+  const done = players.filter((p) => p.done);
+  const assigned = s.assigned();
+  const unpaired = unpairedCount(
+    done.map((p) => p.userId),
+    assigned,
+  );
+  const drawn = assigned.size > 0;
+  const blocks = [
+    `🎅 <b>Тайный Санта</b>: записались <b>${done.length}</b>${players.length > done.length ? `, не закончили ${players.length - done.length}` : ""}${drawn ? `; без пары ${unpaired}` : ""}.`,
+  ];
+  players.forEach((p, i) => {
+    const lines = [`<b>${i + 1}. ${esc(p.name)}</b>${p.done ? "" : " — <i>не закончил регистрацию</i>"}`, `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`];
+    if (p.done && drawn) {
+      const to = p.recipientId != null ? byId.get(p.recipientId) : null;
+      const from = s.santaOf(p.userId);
+      lines.push(`➡️ дарит: ${to ? esc(to.name) : "<i>пока никому</i>"} · ⬅️ ему дарит: ${from ? esc(from.name) : "<i>пока никто</i>"}`);
+    }
+    blocks.push(lines.join("\n"));
+  });
+  return { blocks, players, unpaired: drawn ? unpaired : done.length, done: done.length };
+}
+
+function statsKeyboard(unpaired: number, done: number, drawn: boolean): InlineKeyboard | undefined {
+  if (done < 2 || !unpaired) return undefined;
+  return new InlineKeyboard().text(drawn ? `🎲 Распределить оставшихся (${unpaired})` : `🎲 Распределить (${unpaired})`, "sa:draw");
+}
+
+async function sendStats(ctx: BotContext): Promise<void> {
+  const s = store(ctx);
+  const { blocks, unpaired, done } = statsBlocks(s);
+  const tail = "Убрать участника: <code>/santa_del номер</code>.";
+  const parts = chunkBlocks([...blocks, tail], "\n\n");
+  const kb = statsKeyboard(unpaired, done, s.assigned().size > 0);
+  for (let i = 0; i < parts.length; i++) {
+    const last = i === parts.length - 1;
+    await ctx.reply(parts[i]!, { parse_mode: "HTML", ...(last && kb ? { reply_markup: kb } : {}) });
+  }
+}
+
+admin.command(["stata_santa", "santa_stats"], sendStats);
+// «/stata-santa» — как просил владелец; в Telegram дефис в команде не бывает, поэтому ловим текстом.
+admin.hears(/^\/stata-santa(?:@\w+)?$/i, sendStats);
+
+admin.callbackQuery("sa:draw", async (ctx) => {
+  const s = store(ctx);
+  const done = s.players().filter((p) => p.done);
+  const drawn = s.assigned().size > 0;
+  const n = drawn ? unpairedCount(done.map((p) => p.userId), s.assigned()) : done.length;
+  await ctx.answerCallbackQuery();
+  if (done.length < 2 || !n) return void (await ctx.reply("Распределять некого: все с парами или участников меньше двух."));
+  const text = drawn
+    ? `Распределить ${n} чел. без пары? Готовые пары не поменяются (разве что один свободный человек встанет в чужую пару — тогда тому Санте придёт новый подопечный). Каждому придёт сообщение.`
+    : `Провести жеребьёвку на ${done.length} чел.? Каждому сразу придёт его подопечный. Кто запишется позже — распределишь здесь же отдельно.`;
+  await ctx.reply(text, { reply_markup: new InlineKeyboard().text("✅ Распределить", "sa:draw:go").text("Отмена", "sa:cancel") });
+});
+
+admin.callbackQuery("sa:cancel", async (ctx) => {
+  await ctx.answerCallbackQuery({ text: "Отменил" });
+  await ctx.editMessageReplyMarkup().catch(() => undefined);
+});
+
+function recipientText(s: SantaStore, to: SantaPlayer, changed: boolean): string {
+  return [
+    changed ? "🔄 <b>Тайный Санта: у тебя новый подопечный</b>" : "🎅 <b>Жеребьёвка Тайного Санты прошла!</b>",
+    "",
+    `🎁 Твой подопечный: <b>${esc(to.name)}</b>`,
+    `Пожелания: ${to.wishes ? esc(to.wishes) : "не указаны"}`,
+    "",
+    moneyLine(s),
+    placeLine(s),
+    TREE_LINE,
+    "",
+    "Это секрет: никому не говори, кому даришь 🤫 Посмотреть ещё раз — /santa",
+  ].join("\n");
+}
+
+admin.callbackQuery("sa:draw:go", async (ctx) => {
+  const s = store(ctx);
+  const players = s.players().filter((p) => p.done);
+  const plan = planDraw({ players: players.map((p) => p.userId), assigned: s.assigned() });
+  await ctx.editMessageReplyMarkup().catch(() => undefined);
+  if (typeof plan === "string") {
+    await ctx.answerCallbackQuery();
+    return void (await ctx.reply(plan === "too-few" ? "Участников меньше двух — жеребьёвка не получится." : "Все уже с парами — распределять некого."));
+  }
+  s.setRecipients(plan.added);
+  await ctx.answerCallbackQuery({ text: "Распределил" });
+  const byId = new Map(players.map((p) => [p.userId, p]));
+  let sent = 0;
+  for (const [giver, to] of plan.added) {
+    const rec = byId.get(to);
+    if (rec && (await notify(ctx.api, giver, recipientText(s, rec, plan.reassigned.includes(giver))))) sent++;
+  }
+  logger.info({ pairs: plan.added.size, sent }, "santa: draw");
+  await ctx.reply(`🎲 Готово: новых пар ${plan.added.size}, сообщений доставлено ${sent}.${plan.reassigned.length ? ` У ${plan.reassigned.length} чел. поменялся подопечный — им ушло отдельное сообщение.` : ""}\n\nПроверить — /stata_santa`);
+});
+
+admin.command("santa_del", async (ctx) => {
+  const s = store(ctx);
+  const n = Number(String(ctx.match ?? "").trim());
+  const players = s.players();
+  const p = Number.isInteger(n) && n >= 1 ? players[n - 1] : undefined;
+  if (!p) return void (await ctx.reply("Номер участника — из /stata_santa: /santa_del 3"));
+  await ctx.reply(`Убрать из игры <b>${esc(p.name)}</b>?${p.recipientId != null || s.santaOf(p.userId) ? " Пары с ним распадутся: его Санта останется без подопечного до следующего «🎲 Распределить»." : ""}`, {
+    parse_mode: "HTML",
+    reply_markup: new InlineKeyboard().text("🗑 Убрать", `sa:del:${p.userId}`).text("Отмена", "sa:cancel"),
+  });
+});
+
+admin.callbackQuery(/^sa:del:(\d+)$/, async (ctx) => {
+  const s = store(ctx);
+  const userId = Number(ctx.match[1]);
+  const p = s.player(userId);
+  await ctx.editMessageReplyMarkup().catch(() => undefined);
+  if (!p) return void (await ctx.answerCallbackQuery({ text: "Уже убран" }));
+  const { santaId } = s.remove(userId);
+  await ctx.answerCallbackQuery({ text: "Убрал" });
+  if (santaId != null && santaId !== userId) await notify(ctx.api, santaId, "🎅 Твой подопечный выбыл из Тайного Санты. Нового подопечного пришлю, когда админ распределит оставшихся.");
+  await notify(ctx.api, userId, "🎅 Тебя убрали из игры Тайный Санта. Если это ошибка — напиши в 🙋 Поддержку.");
+  await ctx.reply(`Убрал <b>${esc(p.name)}</b>.${santaId != null ? " Его Санта без подопечного — распредели оставшихся в /stata_santa." : ""}`, { parse_mode: "HTML" });
+});

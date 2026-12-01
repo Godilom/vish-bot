@@ -18,7 +18,7 @@ import type { CalendarPush } from "../calendar/push.js";
 
 /** Short-lived per-user conversational state (single process, in memory). */
 export interface PendingState {
-  kind: "suggest" | "broadcast" | "broadcast-target" | "broadcast-confirm" | "menu-refresh" | "ask" | "teacher" | "search" | "poisk" | "people" | "qa-import" | "qp-import" | "support" | "support-reply" | "cal-alarm";
+  kind: "suggest" | "broadcast" | "broadcast-target" | "broadcast-confirm" | "menu-refresh" | "ask" | "teacher" | "search" | "poisk" | "people" | "qa-import" | "qp-import" | "support" | "support-reply" | "cal-alarm" | "santa-name" | "santa-wishes";
   /** For broadcast: captured message to forward. */
   chatId?: number;
   messageId?: number;
@@ -108,7 +108,7 @@ export type BotContext = Context & BotContextFlavor & SessionFlavor<Record<strin
  * кнопок под сообщением (выбор аудитории рассылки, «Отправить N чел.?»,
  * /menu_refresh) и файла (/qa_import) переживают взгляд на «📅 Сегодня».
  */
-export const TEXT_PENDING: ReadonlySet<PendingState["kind"]> = new Set<PendingState["kind"]>(["suggest", "broadcast", "ask", "teacher", "search", "poisk", "people", "support", "support-reply", "cal-alarm"]);
+export const TEXT_PENDING: ReadonlySet<PendingState["kind"]> = new Set<PendingState["kind"]>(["suggest", "broadcast", "ask", "teacher", "search", "poisk", "people", "support", "support-reply", "cal-alarm", "santa-name", "santa-wishes"]);
 
 export function setPending(deps: Deps, userId: number, state: Omit<PendingState, "expiresAt">, ttlMs = 5 * 60_000): void {
   deps.pending.set(userId, { ...state, expiresAt: Date.now() + ttlMs });

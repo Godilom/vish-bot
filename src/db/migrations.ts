@@ -622,4 +622,23 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE ui_counters ADD COLUMN n_max INTEGER NOT NULL DEFAULT 0;
   UPDATE ui_counters SET n_tg = n WHERE day < COALESCE((SELECT substr(MIN(created_at), 1, 10) FROM max_users), '9999-12-31');
   `,
+  // Тайный Санта (src/bot/santa.ts, решение 154): участники и кто кому
+  // дарит (recipient_id — id человека в боте), список «у кого ключ от И-105».
+  // Бюджет и место вручения — в meta (santa_money, santa_place).
+  `
+  CREATE TABLE santa_players (
+    user_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    wishes TEXT,
+    done INTEGER NOT NULL DEFAULT 0,
+    recipient_id INTEGER,
+    registered_at TEXT NOT NULL
+  );
+  CREATE TABLE santa_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    username TEXT,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];
