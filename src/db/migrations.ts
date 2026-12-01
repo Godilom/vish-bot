@@ -641,4 +641,10 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  // Тайный Санта во втором боте (решение 157): через какого бота человек
+  // записался — туда и пишем (Санта-бот не может писать тем, кто его не
+  // запускал, и ВИШ бот — тем, кто пришёл только в Санта-бота).
+  `
+  ALTER TABLE santa_players ADD COLUMN via TEXT NOT NULL DEFAULT 'vish';
+  `,
 ];

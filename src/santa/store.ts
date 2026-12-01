@@ -15,7 +15,12 @@ export interface SantaPlayer {
   recipientId: number | null;
   /** Когда закончил регистрацию (или начал, если ещё не закончил), ISO. */
   registeredAt: string;
+  /** Через какого бота записывался в последний раз: туда ему и пишем (решение 157). */
+  via: SantaVia;
 }
+
+/** ВИШ бот (и МАКС через его мост) или отдельный бот «Тайный Санта». */
+export type SantaVia = "vish" | "santa";
 
 export interface SantaKeyHolder {
   id: number;
@@ -30,9 +35,10 @@ interface PlayerRow {
   done: number;
   recipient_id: number | null;
   registered_at: string;
+  via: string;
 }
 
-const toPlayer = (r: PlayerRow): SantaPlayer => ({ userId: r.user_id, name: r.name, wishes: r.wishes, done: !!r.done, recipientId: r.recipient_id, registeredAt: r.registered_at });
+const toPlayer = (r: PlayerRow): SantaPlayer => ({ userId: r.user_id, name: r.name, wishes: r.wishes, done: !!r.done, recipientId: r.recipient_id, registeredAt: r.registered_at, via: r.via === "santa" ? "santa" : "vish" });
 
 const META_MONEY = "santa_money";
 const META_PLACE = "santa_place";
@@ -56,14 +62,14 @@ export class SantaStore {
     return r ? toPlayer(r) : null;
   }
 
-  setName(userId: number, name: string): void {
+  setName(userId: number, name: string, via: SantaVia = "vish"): void {
     this.db
-      .prepare("INSERT INTO santa_players (user_id, name, registered_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET name = excluded.name")
-      .run(userId, name, new Date().toISOString());
+      .prepare("INSERT INTO santa_players (user_id, name, registered_at, via) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, via = excluded.via")
+      .run(userId, name, new Date().toISOString(), via);
   }
 
-  setWishes(userId: number, wishes: string): void {
-    this.db.prepare("UPDATE santa_players SET wishes = ? WHERE user_id = ?").run(wishes, userId);
+  setWishes(userId: number, wishes: string, via: SantaVia = "vish"): void {
+    this.db.prepare("UPDATE santa_players SET wishes = ?, via = ? WHERE user_id = ?").run(wishes, via, userId);
   }
 
   /** Регистрация закончена; время записи — сейчас (первый раз). */
