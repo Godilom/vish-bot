@@ -30,6 +30,8 @@ export const BTN = {
   more: "🗂 Ещё",
   /** 🙋, а не 💬: 💬 — у «Спросить ИИ», одна иконка на два раздела путала, куда писать вопрос. */
   complaint: "🙋 Поддержка",
+  /** Сезонная: встаёт во вторую строку по /santa (src/bot/santa.ts). */
+  santa: "🎅 Тайный Санта",
   // Кнопки, которые можно вынести вниз из панелей (⚙️ → 🧩 Кнопки внизу):
   // подписи — как в панелях «Найти» и «Ещё», чтобы человек узнал кнопку.
   groups: "👥 Др. группы",
@@ -141,9 +143,31 @@ export const INPUT_HINT = "14-24, Иванова, матан, 15.10";
  * 🧩 Кнопки внизу). Порядок списка — порядок в меню: свои кнопки встают
  * между «Найти» и «Ещё», а набор по умолчанию даёт ровно меню 2 × 3.
  */
-export const MENU_CHOICES = ["today", "tomorrow", "week", "find", "changes", "ppa", "calendar", "groups", "teachers", "poisk", "stream", "ask", "settings", "help", "more", "complaint"] as const;
+export const MENU_CHOICES = ["today", "tomorrow", "week", "find", "changes", "ppa", "calendar", "groups", "teachers", "poisk", "stream", "ask", "settings", "help", "santa", "more", "complaint"] as const;
 export type MenuButton = (typeof MENU_CHOICES)[number];
-export const DEFAULT_MENU: readonly MenuButton[] = ["today", "tomorrow", "week", "find", "more", "complaint"];
+/**
+ * Меню по умолчанию. Вторая строка — «Поддержка · Ещё · Найти» (по просьбе
+ * владельца, решение 154): свои наборы кнопок идут порядком MENU_CHOICES, а
+ * этот — как записан здесь.
+ */
+export const DEFAULT_MENU: readonly MenuButton[] = ["today", "tomorrow", "week", "complaint", "more", "find"];
+
+/**
+ * Меню с «🎅 Тайный Санта» (/santa): Санта встаёт на место «🔍 Найти», и
+ * вторая строка у всех, у кого меню как у всех, — «Санта · Ещё · Поддержка».
+ */
+export function menuWithSanta(list: readonly string[] | null | undefined): MenuButton[] {
+  const base = normalizeMenu(list) ?? [...DEFAULT_MENU];
+  if (base.includes("santa")) return base;
+  return normalizeMenu([...base.filter((b) => b !== "find"), "santa"]) ?? [...DEFAULT_MENU];
+}
+
+/** Убрать Санту из меню и вернуть «🔍 Найти» на место; совпало с меню по умолчанию — null. */
+export function menuWithoutSanta(list: readonly string[] | null | undefined): MenuButton[] | null {
+  const base = normalizeMenu(list);
+  if (!base?.includes("santa")) return base;
+  return normalizeMenu([...base.filter((b) => b !== "santa"), "find"]);
+}
 /** Хотя бы одна из них остаётся в меню: через них возвращают меню как было. */
 export const MENU_KEEP_ONE: readonly MenuButton[] = ["more", "settings"];
 
