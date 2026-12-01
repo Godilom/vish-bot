@@ -2433,6 +2433,20 @@
    }
   },
   {
+   "id": "g-menu-order",
+   "date": "2026-12-01",
+   "group": "news",
+   "kind": "fix",
+   "title": "Прежний порядок кнопок в меню",
+   "text": "Вторая строка снова Найти с ИИ, Ещё, Поддержка. Тайный Санта встаёт ровно на место Поддержки.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
+   }
+  },
+  {
    "id": "g-forget",
    "date": "2026-09-15",
    "group": "base",
