@@ -7,6 +7,7 @@ import { pruneFalseChangeEvents } from "./db/cleanup.js";
 import { PortalClient } from "./portal/client.js";
 import { ScheduleService } from "./schedule/service.js";
 import { createBot, registerCommands } from "./bot/index.js";
+import { repairSantaMenus } from "./bot/santa.js";
 import { Notifier } from "./notify/dispatcher.js";
 import { startScheduler } from "./scheduler/index.js";
 import { createPooledRenderer } from "./render/pool.js";
@@ -42,6 +43,9 @@ async function main(): Promise<void> {
   // Разовая уборка после правки правил сравнения: ложные «изменения», которых
   // по нынешним правилам не было бы вовсе, уходят из раздела «Изменения».
   pruneFalseChangeEvents(repo);
+  // Решение 156: Санта больше не занимает место «🔍 Найти» — вернуть его тем, кому так поставили.
+  const santaFixed = repairSantaMenus(repo);
+  if (santaFixed) logger.info({ users: santaFixed }, "santa: menus repaired");
   // Один клиент портала на всё. Если учётка задана, он ходит под ней — только
   // она видит преподавателей в расписании групп; не пустила — сам садится
   // гостем, и расписание продолжает работать, просто без фамилий. Двух

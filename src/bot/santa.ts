@@ -2,7 +2,7 @@
  * 🎅 Тайный Санта ВИШ (решение 154): сезонный раздел бота на праздники.
  *
  * Путь участника: /santa (или кнопка «🎅 Тайный Санта», которую /santa ставит
- * во вторую строку меню) → «✍️ Участвовать» → ФИО (если бот знает человека —
+ * в меню на место «🙋 Поддержка») → «✍️ Участвовать» → ФИО (если бот знает человека —
  * подставляет и спрашивает «это ты?») → пожелания → «✅ Да, всё верно».
  * Регистрация хранится в базе с первого шага: перезапуск бота её не теряет.
  *
@@ -20,7 +20,8 @@ import { Composer, InlineKeyboard } from "grammy";
 import type { Api } from "grammy";
 import type { BotContext } from "./context.js";
 import { clearPending, setPending, takePending } from "./context.js";
-import { BTN, menuFor, menuWithSanta, menuWithoutSanta, normalizeMenu, type MenuButton } from "./keyboards.js";
+import { BTN, menuFor, menuWithSanta, menuWithoutSanta, normalizeMenu, type SantaSwap } from "./keyboards.js";
+import type { Repo } from "../db/repo.js";
 import type { User } from "../db/repo.js";
 import { isUnreachable } from "./errors.js";
 import { sleep } from "../time.js";
@@ -82,6 +83,49 @@ export function roomText(s: SantaStore): string {
 }
 
 const backKb = (): InlineKeyboard => new InlineKeyboard().text("◀️ Тайный Санта", "sa:home");
+
+const swapKey = (userId: number): string => `santa:swap:${userId}`;
+
+/** Что Санта занял у человека; записи нет — его поставили по старому правилу, на место «Найти». */
+function readSwap(repo: Pick<Repo, "getMeta">, userId: number): SantaSwap {
+  const v = repo.getMeta(swapKey(userId));
+  return v === "complaint" || v === "none" ? v : "find";
+}
+
+type MenuRepo = Pick<Repo, "getMeta" | "setMeta" | "updateUser">;
+type MenuUser = Pick<User, "id" | "menuButtons">;
+
+/** Поставить Санту в меню (на место «Поддержка») и запомнить, что он занял. */
+export function putSanta(repo: MenuRepo, user: MenuUser): void {
+  const { next, swap } = menuWithSanta(user.menuButtons);
+  repo.setMeta(swapKey(user.id), swap);
+  repo.updateUser(user.id, { menuButtons: next });
+  user.menuButtons = next;
+}
+
+/** Убрать Санту из меню и вернуть на место то, что он занял. */
+export function takeSanta(repo: MenuRepo, user: MenuUser): void {
+  const next = menuWithoutSanta(user.menuButtons, readSwap(repo, user.id));
+  repo.updateUser(user.id, { menuButtons: next });
+  user.menuButtons = next;
+}
+
+/**
+ * Решение 156: до него Санта вставал на место «🔍 Найти». Кому так поставили
+ * (нет записи, что занял Санта) — вернуть «Найти» и поставить Санту по новому
+ * правилу. Новое меню человек получит со следующим сообщением бота
+ * (menuRefresh.ts). Возвращает, скольким поправили.
+ */
+export function repairSantaMenus(repo: MenuRepo & Pick<Repo, "listUsers">): number {
+  let n = 0;
+  for (const u of repo.listUsers()) {
+    if (!normalizeMenu(u.menuButtons)?.includes("santa") || repo.getMeta(swapKey(u.id)) !== null) continue;
+    takeSanta(repo, u);
+    putSanta(repo, u);
+    n++;
+  }
+  return n;
+}
 
 function inMenu(ctx: BotContext): boolean {
   return !!normalizeMenu(ctx.user.menuButtons)?.includes("santa");
@@ -161,13 +205,11 @@ async function askWishes(ctx: BotContext): Promise<void> {
 
 // ---------- вход ----------
 
-/** /santa: Санта встаёт в меню (вторая строка «🎅 Тайный Санта · 🗂 Ещё · 🙋 Поддержка») и открывается раздел. */
+/** /santa: Санта встаёт в меню (на место «🙋 Поддержка») и открывается раздел. */
 santaHandlers.command("santa", async (ctx) => {
-  const next = menuWithSanta(ctx.user.menuButtons);
   if (!inMenu(ctx)) {
-    ctx.deps.repo.updateUser(ctx.user.id, { menuButtons: next });
-    ctx.user.menuButtons = next;
-    if (ctx.user.menuMode !== "hidden") await ctx.reply(`🎄 Кнопка «${BTN.santa}» теперь в меню внизу.`, { reply_markup: menuFor(ctx.user) });
+    putSanta(ctx.deps.repo, ctx.user);
+    if (ctx.user.menuMode !== "hidden") await ctx.reply(`🎄 Кнопка «${BTN.santa}» теперь в меню внизу, на месте Поддержки (она по команде /support).`, { reply_markup: menuFor(ctx.user) });
   }
   await openHome(ctx);
 });
@@ -191,9 +233,7 @@ santaHandlers.callbackQuery("sa:room", async (ctx) => {
 });
 
 santaHandlers.callbackQuery("sa:unmenu", async (ctx) => {
-  const next = menuWithoutSanta(ctx.user.menuButtons);
-  ctx.deps.repo.updateUser(ctx.user.id, { menuButtons: next });
-  ctx.user.menuButtons = next;
+  takeSanta(ctx.deps.repo, ctx.user);
   await ctx.answerCallbackQuery({ text: "Убрал Санту из меню. Вернуть — /santa" });
   if (ctx.user.menuMode !== "hidden") await ctx.reply("Меню как раньше 👇 Вернуть Санту — /santa", { reply_markup: menuFor(ctx.user) });
   await openHome(ctx);
@@ -518,7 +558,7 @@ admin.callbackQuery(/^sa:del:(\d+)$/, async (ctx) => {
   const { santaId } = s.remove(userId);
   await ctx.answerCallbackQuery({ text: "Убрал" });
   if (santaId != null && santaId !== userId) await notify(ctx.api, santaId, "🎅 Твой подопечный выбыл из Тайного Санты. Нового подопечного пришлю, когда админ распределит оставшихся.");
-  await notify(ctx.api, userId, "🎅 Тебя убрали из игры Тайный Санта. Если это ошибка — напиши в 🙋 Поддержку.");
+  await notify(ctx.api, userId, "🎅 Тебя убрали из игры Тайный Санта. Если это ошибка, напиши в поддержку: /support");
   await ctx.reply(`Убрал <b>${esc(p.name)}</b>.${santaId != null ? " Его Санта без подопечного — распредели оставшихся в /stata_santa." : ""}`, { parse_mode: "HTML" });
 });
 
@@ -526,21 +566,19 @@ admin.callbackQuery(/^sa:del:(\d+)$/, async (ctx) => {
 
 /**
  * /santa_menu — переключатель для админа: первый раз кладёт «🎅 Тайный Санта»
- * в нижнее меню всем (на место «🔍 Найти», как /santa), повтор убирает её у
+ * в нижнее меню всем (как /santa: на место «🙋 Поддержка»), повтор убирает её у
  * всех. Каждому, у кого меню видно, приходит тихое сообщение с новым меню:
  * нижние кнопки в Telegram меняются только новым сообщением от бота.
  * Включено ли — в meta (santa_menu_all), чтобы повтор после перезапуска тоже
  * выключал.
  */
 export const SANTA_MENU_META = "santa_menu_all";
-export const SANTA_MENU_ON_TEXT = `🎄 Внизу появилась кнопка «${BTN.santa}»: запишись в игру и узнай, кому даришь подарок. Не нужна? В разделе есть «↩️ Убрать Санту из меню».`;
-export const SANTA_MENU_OFF_TEXT = `🎄 Кнопку «${BTN.santa}» убрали из меню, «${BTN.find}» снова на месте. Раздел Санты открывается командой /santa.`;
+export const SANTA_MENU_ON_TEXT = `🎄 Внизу появилась кнопка «${BTN.santa}»: запишись в игру и узнай, кому даришь подарок. Поддержка пока по команде /support. Не нужна кнопка? В разделе есть «↩️ Убрать Санту из меню».`;
+export const SANTA_MENU_OFF_TEXT = `🎄 Кнопку «${BTN.santa}» убрали из меню, оно снова как раньше. Раздел Санты открывается командой /santa.`;
 
 /** Кому меняем меню: включаем — всем, у кого Санты нет; выключаем — всем, у кого есть. */
-export function santaMenuTargets(users: User[], on: boolean): Array<{ user: User; next: MenuButton[] | null }> {
-  return users
-    .filter((u) => !u.blocked && !!normalizeMenu(u.menuButtons)?.includes("santa") !== on)
-    .map((u) => ({ user: u, next: on ? menuWithSanta(u.menuButtons) : menuWithoutSanta(u.menuButtons) }));
+export function santaMenuTargets(users: User[], on: boolean): User[] {
+  return users.filter((u) => !u.blocked && !!normalizeMenu(u.menuButtons)?.includes("santa") !== on);
 }
 
 /** Меню видно в чате: выбрана группа или режим преподавателя, и человек его не скрыл. */
@@ -551,7 +589,7 @@ const santaMenuOn = (ctx: BotContext): boolean => ctx.deps.repo.getMeta(SANTA_ME
 admin.command("santa_menu", async (ctx) => {
   const on = !santaMenuOn(ctx);
   const targets = santaMenuTargets(ctx.deps.repo.listUsers({ onlyActive: true }), on);
-  const shown = targets.filter((t) => menuVisible(t.user)).length;
+  const shown = targets.filter(menuVisible).length;
   const text = on
     ? `Добавить «${BTN.santa}» в нижнее меню всем? Меню поменяется у <b>${targets.length}</b> чел., тихое сообщение с новым меню придёт ${shown} (у остальных меню пока не видно).\n\nУбрать у всех — снова /santa_menu.`
     : `Убрать «${BTN.santa}» из меню у всех? Кнопка уйдёт у <b>${targets.length}</b> чел., тихое сообщение с меню придёт ${shown}. Раздел останется доступен по /santa.`;
@@ -570,16 +608,13 @@ admin.callbackQuery(/^sa:menu:(on|off)$/, async (ctx) => {
   const repo = ctx.deps.repo;
   // Список — заново: пока админ думал, кто-то мог нажать /santa или «Убрать».
   const targets = santaMenuTargets(repo.listUsers({ onlyActive: true }), on);
-  for (const t of targets) {
-    repo.updateUser(t.user.id, { menuButtons: t.next });
-    t.user.menuButtons = t.next;
-  }
+  for (const u of targets) (on ? putSanta : takeSanta)(repo, u);
   repo.setMeta(SANTA_MENU_META, on ? "on" : "off");
-  const visible = targets.filter((t) => menuVisible(t.user));
+  const visible = targets.filter(menuVisible);
   await ctx.reply(`${on ? "Добавляю" : "Убираю"} кнопку: меню поменялось у ${targets.length} чел., рассылаю ${visible.length}…`);
   let ok = 0;
   let failed = 0;
-  for (const { user } of visible) {
+  for (const user of visible) {
     try {
       // Отпечаток меню запишет menuRefresh.ts: это и есть меню человека.
       await ctx.api.sendMessage(user.id, on ? SANTA_MENU_ON_TEXT : SANTA_MENU_OFF_TEXT, { reply_markup: menuFor(user), disable_notification: true });

@@ -8,7 +8,7 @@ import { openDatabase } from "../src/db/index.js";
 import { Repo } from "../src/db/repo.js";
 import { createBot } from "../src/bot/index.js";
 import { mainKeyboard, menuFor, menuWithoutSanta, menuWithSanta } from "../src/bot/keyboards.js";
-import { SANTA_CHAT_URL, parseKeyHolder, parseMoney } from "../src/bot/santa.js";
+import { SANTA_CHAT_URL, parseKeyHolder, parseMoney, repairSantaMenus } from "../src/bot/santa.js";
 import { SantaStore } from "../src/santa/store.js";
 import { cleanAssigned, freeChains, planDraw, type DrawResult } from "../src/santa/draw.js";
 import type { Deps, PendingState } from "../src/bot/context.js";
@@ -147,20 +147,47 @@ describe("жеребьёвка (src/santa/draw.ts)", () => {
 describe("меню: вторая строка и /santa", () => {
   const row2 = (kb: unknown) => (JSON.parse(JSON.stringify(kb)) as { keyboard: Array<Array<{ text: string }>> }).keyboard[1]!.map((b) => b.text);
 
-  it("по умолчанию «Поддержка · Ещё · Найти»; с Сантой — «Тайный Санта · Ещё · Поддержка»; убрать — как было", () => {
+  const rows = (kb: unknown) => (JSON.parse(JSON.stringify(kb)) as { keyboard: Array<Array<{ text: string }>> }).keyboard.map((r) => r.map((b) => b.text));
+
+  it("Санта встаёт на место «🙋 Поддержка»; «Найти с ИИ» остаётся; убрать — как было", () => {
     expect(row2(mainKeyboard())).toEqual(["🙋 Поддержка", "🗂 Ещё", "🔍 Найти с ИИ"]);
-    const santa = menuWithSanta(null);
-    expect(row2(mainKeyboard("collapsible", santa))).toEqual(["🎅 Тайный Санта", "🗂 Ещё", "🙋 Поддержка"]);
-    expect(menuWithoutSanta(santa)).toBeNull();
-    // Свои кнопки сохраняются: Санта встаёт на место «Найти».
-    expect(menuWithSanta(["today", "changes", "find", "more"])).toEqual(["today", "changes", "santa", "more"]);
+    const def = menuWithSanta(null);
+    expect(def.swap).toBe("complaint");
+    expect(rows(mainKeyboard("collapsible", def.next))).toEqual([
+      ["📅 Сегодня", "📅 Завтра", "🗓 Неделя"],
+      ["🔍 Найти с ИИ", "🎅 Тайный Санта", "🗂 Ещё"],
+    ]);
+    expect(menuWithoutSanta(def.next, def.swap)).toBeNull();
+    // Своё меню: уходит только Поддержка, остальное на месте.
+    const own = menuWithSanta(["today", "find", "stream", "more", "complaint"]);
+    expect(own.next).toEqual(["today", "find", "stream", "santa", "more"]);
+    expect(menuWithoutSanta(own.next, own.swap)).toEqual(["today", "find", "stream", "more", "complaint"]);
+    // Поддержки в своём меню нет — Санта просто добавляется, и убирается без следа.
+    const noSup = menuWithSanta(["today", "find", "more"]);
+    expect(noSup).toEqual({ next: ["today", "find", "santa", "more"], swap: "none" });
+    expect(menuWithoutSanta(noSup.next, noSup.swap)).toEqual(["today", "find", "more"]);
+    // Старое правило (Санта занял «Найти») — убрать возвращает «Найти».
+    expect(menuWithoutSanta(["today", "tomorrow", "week", "santa", "more", "complaint"], "find")).toBeNull();
+  });
+
+  it("при запуске тем, кому Санта занял «Найти» по старому правилу, «Найти» возвращается", () => {
+    const s = setup();
+    for (const id of [31, 32, 33]) s.repo.touchUser(id, null, "U");
+    s.repo.updateUser(31, { menuButtons: ["today", "tomorrow", "week", "santa", "more", "complaint"] });
+    s.repo.updateUser(32, { menuButtons: ["today", "tomorrow", "week", "stream", "santa", "more", "complaint"] });
+    expect(repairSantaMenus(s.repo)).toBe(2);
+    expect(s.repo.getUser(31)!.menuButtons).toEqual(["today", "tomorrow", "week", "find", "santa", "more"]);
+    expect(s.repo.getUser(32)!.menuButtons).toEqual(["today", "tomorrow", "week", "find", "stream", "santa", "more"]);
+    expect(s.repo.getUser(33)!.menuButtons).toBeNull();
+    // Повторный запуск ничего не трогает.
+    expect(repairSantaMenus(s.repo)).toBe(0);
   });
 
   it("/santa ставит кнопку в меню новым сообщением и открывает раздел; «↩️ Убрать Санту из меню» возвращает меню", async () => {
     const s = setup();
     await s.bot.handleUpdate(text("/santa", 7));
     const sent = s.calls.filter((c) => c.method === "sendMessage");
-    expect(row2(sent[0]!.payload.reply_markup)).toEqual(["🎅 Тайный Санта", "🗂 Ещё", "🙋 Поддержка"]);
+    expect(row2(sent[0]!.payload.reply_markup)).toEqual(["🔍 Найти с ИИ", "🎅 Тайный Санта", "🗂 Ещё"]);
     expect(String(sent[1]!.payload.text)).toContain("Тайный Санта в ВИШ");
     expect(JSON.stringify(sent[1]!.payload.reply_markup)).toContain("sa:unmenu");
     // Кнопка меню открывает тот же раздел.
@@ -176,11 +203,11 @@ describe("/santa_menu: Санта в меню у всех, повтор убир
   const row2 = (kb: unknown) => (JSON.parse(JSON.stringify(kb)) as { keyboard: Array<Array<{ text: string }>> }).keyboard[1]!.map((b) => b.text);
   const quiet = (s: Env, id: number) => s.calls.filter((c) => c.method === "sendMessage" && c.payload.chat_id === id && c.payload.disable_notification === true);
 
-  it("включает всем по подтверждению, тихо шлёт меню тем, у кого оно видно; повтор возвращает «Найти»", async () => {
+  it("включает всем по подтверждению, тихо шлёт меню тем, у кого оно видно; повтор возвращает как было", async () => {
     const s = setup();
     for (const id of [21, 22, 23, 24]) s.repo.touchUser(id, null, "U");
     s.repo.updateUser(21, { groupKey: "виш-11-23" });
-    s.repo.updateUser(22, { groupKey: "виш-11-23", menuButtons: ["today", "changes", "find", "more"] });
+    s.repo.updateUser(22, { groupKey: "виш-11-23", menuButtons: ["today", "find", "more", "complaint"] });
     s.repo.updateUser(23, { groupKey: "виш-11-23", menuMode: "hidden" });
     // 24 — без группы: меню в чате нет, но кнопка появится, когда выберет группу.
     await s.bot.handleUpdate(text("/santa_menu", ADMIN));
@@ -189,8 +216,9 @@ describe("/santa_menu: Санта в меню у всех, повтор убир
     await s.bot.handleUpdate(press("sa:menu:on", ADMIN));
     expect(s.repo.getMeta("santa_menu_all")).toBe("on");
     for (const id of [21, 22, 23, 24]) expect(s.repo.getUser(id)!.menuButtons).toContain("santa");
-    expect(s.repo.getUser(22)!.menuButtons).toEqual(["today", "changes", "santa", "more"]);
-    expect(row2(quiet(s, 21)[0]!.payload.reply_markup)).toEqual(["🎅 Тайный Санта", "🗂 Ещё", "🙋 Поддержка"]);
+    // Свой набор: Санта на месте Поддержки, «Найти» остаётся.
+    expect(s.repo.getUser(22)!.menuButtons).toEqual(["today", "find", "santa", "more"]);
+    expect(row2(quiet(s, 21)[0]!.payload.reply_markup)).toEqual(["🔍 Найти с ИИ", "🎅 Тайный Санта", "🗂 Ещё"]);
     expect(quiet(s, 22)).toHaveLength(1);
     expect(quiet(s, 23)).toHaveLength(0);
     expect(quiet(s, 24)).toHaveLength(0);
@@ -210,8 +238,8 @@ describe("/santa_menu: Санта в меню у всех, повтор убир
     await s.bot.handleUpdate(press("sa:menu:off", ADMIN));
     expect(s.repo.getMeta("santa_menu_all")).toBe("off");
     for (const id of [21, 23, 24, 25]) expect(s.repo.getUser(id)!.menuButtons).toBeNull();
-    // Свой набор остаётся своим; кнопки в нём, как всегда, идут порядком MENU_CHOICES.
-    expect(s.repo.getUser(22)!.menuButtons).toEqual(["today", "find", "changes", "more"]);
+    // Поддержка вернулась на место.
+    expect(s.repo.getUser(22)!.menuButtons).toEqual(["today", "find", "more", "complaint"]);
     expect(row2(quiet(s, 21).pop()!.payload.reply_markup)).toEqual(["🙋 Поддержка", "🗂 Ещё", "🔍 Найти с ИИ"]);
     expect(String(quiet(s, 25).pop()!.payload.text)).toContain("убрали из меню");
   });

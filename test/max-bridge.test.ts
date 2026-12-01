@@ -331,17 +331,17 @@ describe("МАКС: один экран и «◀️ Меню»", () => {
     expect(rows.flat().some((b) => b.payload?.startsWith("mx:t:"))).toBe(false);
   });
 
-  it("🎅 /santa из МАКС: раздел открывается, а в меню вторая строка — «Тайный Санта · Ещё · Поддержка»", async () => {
+  it("🎅 /santa из МАКС: раздел открывается, Санта на месте Поддержки, «Найти с ИИ» остаётся", async () => {
     const env = await today7();
     await env.max.handle(env.bot, textFromMax("/santa"));
     const texts = posts(env.calls).map((c) => String(c.body?.text));
     expect(texts.some((t) => t.includes("Тайный Санта в ВИШ"))).toBe(true);
-    expect(env.repo.getUser(env.uid)!.menuButtons).toEqual(["today", "tomorrow", "week", "santa", "more", "complaint"]);
+    expect(env.repo.getUser(env.uid)!.menuButtons).toEqual(["today", "tomorrow", "week", "find", "santa", "more"]);
     env.calls.length = 0;
     await env.max.handle(env.bot, press("mx:menu", "mid.1"));
     expect(buttonsOf(puts(env.calls)[0]).map((r) => r.map((b) => b.text))).toEqual([
       ["📅 Сегодня", "📅 Завтра", "🗓 Неделя"],
-      ["🎅 Тайный Санта", "🗂 Ещё", "🙋 Поддержка"],
+      ["🔍 Найти с ИИ", "🎅 Тайный Санта", "🗂 Ещё"],
     ]);
   });
 
