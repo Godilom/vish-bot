@@ -9,7 +9,8 @@
  * Админ (ADMIN_IDS): /money 500 — бюджет, /mesto 18.12, 17:00, И-105 — где и
  * когда дарим, /add Вася Пукин, @vasya — у кого ключ от И-105, /stata_santa —
  * кто записался, что хочет и кто кому дарит, там же «🎲 Распределить»;
- * /santa_del 3 — убрать участника (номер из /stata_santa). Жеребьёвку можно
+ * /santa_del 3 — убрать участника (номер из /stata_santa); /santa_menu —
+ * кнопка Санты в меню у всех, повтор убирает её у всех. Жеребьёвку можно
  * запускать повторно: она только раздаёт пары тем, кто без пары (записался
  * позже или чей подопечный выбыл), готовые пары не трогает (src/santa/draw.ts).
  *
@@ -19,7 +20,10 @@ import { Composer, InlineKeyboard } from "grammy";
 import type { Api } from "grammy";
 import type { BotContext } from "./context.js";
 import { clearPending, setPending, takePending } from "./context.js";
-import { BTN, menuFor, menuWithSanta, menuWithoutSanta, normalizeMenu } from "./keyboards.js";
+import { BTN, menuFor, menuWithSanta, menuWithoutSanta, normalizeMenu, type MenuButton } from "./keyboards.js";
+import type { User } from "../db/repo.js";
+import { isUnreachable } from "./errors.js";
+import { sleep } from "../time.js";
 import { esc } from "../schedule/format.js";
 import { normalizeHandle } from "../students/known.js";
 import { SantaStore, type SantaPlayer } from "../santa/store.js";
@@ -516,4 +520,77 @@ admin.callbackQuery(/^sa:del:(\d+)$/, async (ctx) => {
   if (santaId != null && santaId !== userId) await notify(ctx.api, santaId, "🎅 Твой подопечный выбыл из Тайного Санты. Нового подопечного пришлю, когда админ распределит оставшихся.");
   await notify(ctx.api, userId, "🎅 Тебя убрали из игры Тайный Санта. Если это ошибка — напиши в 🙋 Поддержку.");
   await ctx.reply(`Убрал <b>${esc(p.name)}</b>.${santaId != null ? " Его Санта без подопечного — распредели оставшихся в /stata_santa." : ""}`, { parse_mode: "HTML" });
+});
+
+// ---------- кнопка Санты у всех (/santa_menu) ----------
+
+/**
+ * /santa_menu — переключатель для админа: первый раз кладёт «🎅 Тайный Санта»
+ * в нижнее меню всем (на место «🔍 Найти», как /santa), повтор убирает её у
+ * всех. Каждому, у кого меню видно, приходит тихое сообщение с новым меню:
+ * нижние кнопки в Telegram меняются только новым сообщением от бота.
+ * Включено ли — в meta (santa_menu_all), чтобы повтор после перезапуска тоже
+ * выключал.
+ */
+export const SANTA_MENU_META = "santa_menu_all";
+export const SANTA_MENU_ON_TEXT = `🎄 Внизу появилась кнопка «${BTN.santa}»: запишись в игру и узнай, кому даришь подарок. Не нужна? В разделе есть «↩️ Убрать Санту из меню».`;
+export const SANTA_MENU_OFF_TEXT = `🎄 Кнопку «${BTN.santa}» убрали из меню, «${BTN.find}» снова на месте. Раздел Санты открывается командой /santa.`;
+
+/** Кому меняем меню: включаем — всем, у кого Санты нет; выключаем — всем, у кого есть. */
+export function santaMenuTargets(users: User[], on: boolean): Array<{ user: User; next: MenuButton[] | null }> {
+  return users
+    .filter((u) => !u.blocked && !!normalizeMenu(u.menuButtons)?.includes("santa") !== on)
+    .map((u) => ({ user: u, next: on ? menuWithSanta(u.menuButtons) : menuWithoutSanta(u.menuButtons) }));
+}
+
+/** Меню видно в чате: выбрана группа или режим преподавателя, и человек его не скрыл. */
+const menuVisible = (u: User): boolean => u.menuMode !== "hidden" && (!!u.groupKey || u.teacherMode);
+
+const santaMenuOn = (ctx: BotContext): boolean => ctx.deps.repo.getMeta(SANTA_MENU_META) === "on";
+
+admin.command("santa_menu", async (ctx) => {
+  const on = !santaMenuOn(ctx);
+  const targets = santaMenuTargets(ctx.deps.repo.listUsers({ onlyActive: true }), on);
+  const shown = targets.filter((t) => menuVisible(t.user)).length;
+  const text = on
+    ? `Добавить «${BTN.santa}» в нижнее меню всем? Меню поменяется у <b>${targets.length}</b> чел., тихое сообщение с новым меню придёт ${shown} (у остальных меню пока не видно).\n\nУбрать у всех — снова /santa_menu.`
+    : `Убрать «${BTN.santa}» из меню у всех? Кнопка уйдёт у <b>${targets.length}</b> чел., тихое сообщение с меню придёт ${shown}. Раздел останется доступен по /santa.`;
+  await ctx.reply(text, {
+    parse_mode: "HTML",
+    reply_markup: new InlineKeyboard().text(on ? "🎅 Добавить всем" : "↩️ Убрать у всех", on ? "sa:menu:on" : "sa:menu:off").text("Отмена", "sa:cancel"),
+  });
+});
+
+admin.callbackQuery(/^sa:menu:(on|off)$/, async (ctx) => {
+  const on = ctx.match[1] === "on";
+  await ctx.editMessageReplyMarkup().catch(() => undefined);
+  // Нажали старую кнопку после того, как уже переключили: ничего не делаем.
+  if (santaMenuOn(ctx) === on) return void (await ctx.answerCallbackQuery({ text: on ? "Уже у всех" : "Уже убрана", show_alert: true }));
+  await ctx.answerCallbackQuery();
+  const repo = ctx.deps.repo;
+  // Список — заново: пока админ думал, кто-то мог нажать /santa или «Убрать».
+  const targets = santaMenuTargets(repo.listUsers({ onlyActive: true }), on);
+  for (const t of targets) {
+    repo.updateUser(t.user.id, { menuButtons: t.next });
+    t.user.menuButtons = t.next;
+  }
+  repo.setMeta(SANTA_MENU_META, on ? "on" : "off");
+  const visible = targets.filter((t) => menuVisible(t.user));
+  await ctx.reply(`${on ? "Добавляю" : "Убираю"} кнопку: меню поменялось у ${targets.length} чел., рассылаю ${visible.length}…`);
+  let ok = 0;
+  let failed = 0;
+  for (const { user } of visible) {
+    try {
+      // Отпечаток меню запишет menuRefresh.ts: это и есть меню человека.
+      await ctx.api.sendMessage(user.id, on ? SANTA_MENU_ON_TEXT : SANTA_MENU_OFF_TEXT, { reply_markup: menuFor(user), disable_notification: true });
+      ok++;
+    } catch (err) {
+      failed++;
+      if (isUnreachable(err)) repo.updateUser(user.id, { blocked: true });
+      logger.warn({ err: String(err).slice(0, 200), userId: user.id }, "santa menu not delivered");
+    }
+    await sleep(40);
+  }
+  logger.info({ on, changed: targets.length, ok, failed }, "santa: menu for all");
+  await ctx.reply(`${on ? "🎅 Санта в меню у всех" : "↩️ Санту убрал из меню"}: доставлено ${ok}, не доставлено ${failed}.${on ? " Убрать — снова /santa_menu." : ""}`);
 });

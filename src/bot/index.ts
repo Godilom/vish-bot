@@ -274,6 +274,7 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
     { command: "mesto", description: "Тайный Санта: где и когда дарим" },
     { command: "add", description: "Тайный Санта: у кого ключ от И-105 (/add ФИО, @ник)" },
     { command: "santa_del", description: "Тайный Санта: убрать участника (/santa_del 3)" },
+    { command: "santa_menu", description: "Тайный Санта: кнопка в меню у всех (повтор убирает)" },
   ];
   for (const id of deps.config.ADMIN_IDS) {
     try {

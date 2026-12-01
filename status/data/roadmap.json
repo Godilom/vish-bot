@@ -2389,6 +2389,21 @@
    }
   },
   {
+   "id": "adr-155",
+   "adr": 155,
+   "date": "2026-12-01",
+   "group": "news",
+   "kind": "feature",
+   "title": "Санта в меню у всех",
+   "text": "Админ командой /santa_menu добавляет кнопку Тайного Санты в меню всем, повтор убирает её у всех.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
+   }
+  },
+  {
    "id": "g-forget",
    "date": "2026-09-15",
    "group": "base",

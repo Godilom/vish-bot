@@ -172,6 +172,60 @@ describe("меню: вторая строка и /santa", () => {
   });
 });
 
+describe("/santa_menu: Санта в меню у всех, повтор убирает", () => {
+  const row2 = (kb: unknown) => (JSON.parse(JSON.stringify(kb)) as { keyboard: Array<Array<{ text: string }>> }).keyboard[1]!.map((b) => b.text);
+  const quiet = (s: Env, id: number) => s.calls.filter((c) => c.method === "sendMessage" && c.payload.chat_id === id && c.payload.disable_notification === true);
+
+  it("включает всем по подтверждению, тихо шлёт меню тем, у кого оно видно; повтор возвращает «Найти»", async () => {
+    const s = setup();
+    for (const id of [21, 22, 23, 24]) s.repo.touchUser(id, null, "U");
+    s.repo.updateUser(21, { groupKey: "виш-11-23" });
+    s.repo.updateUser(22, { groupKey: "виш-11-23", menuButtons: ["today", "changes", "find", "more"] });
+    s.repo.updateUser(23, { groupKey: "виш-11-23", menuMode: "hidden" });
+    // 24 — без группы: меню в чате нет, но кнопка появится, когда выберет группу.
+    await s.bot.handleUpdate(text("/santa_menu", ADMIN));
+    expect(lastText(s)).toContain("Добавить");
+    expect(s.repo.getUser(21)!.menuButtons).toBeNull(); // до подтверждения ничего не меняется
+    await s.bot.handleUpdate(press("sa:menu:on", ADMIN));
+    expect(s.repo.getMeta("santa_menu_all")).toBe("on");
+    for (const id of [21, 22, 23, 24]) expect(s.repo.getUser(id)!.menuButtons).toContain("santa");
+    expect(s.repo.getUser(22)!.menuButtons).toEqual(["today", "changes", "santa", "more"]);
+    expect(row2(quiet(s, 21)[0]!.payload.reply_markup)).toEqual(["🎅 Тайный Санта", "🗂 Ещё", "🙋 Поддержка"]);
+    expect(quiet(s, 22)).toHaveLength(1);
+    expect(quiet(s, 23)).toHaveLength(0);
+    expect(quiet(s, 24)).toHaveLength(0);
+    expect(lastText(s)).toContain("доставлено 2");
+
+    // Старая кнопка «Добавить» после включения ничего не делает.
+    const before = s.calls.length;
+    await s.bot.handleUpdate(press("sa:menu:on", ADMIN));
+    expect(s.calls.filter((c, i) => i >= before && c.method === "sendMessage")).toHaveLength(0);
+
+    // Повтор команды — убрать у всех, в том числе у тех, кто поставил сам.
+    s.repo.touchUser(25, null, "U");
+    s.repo.updateUser(25, { groupKey: "виш-11-23" });
+    await s.bot.handleUpdate(text("/santa", 25));
+    await s.bot.handleUpdate(text("/santa_menu", ADMIN));
+    expect(lastText(s)).toContain("Убрать");
+    await s.bot.handleUpdate(press("sa:menu:off", ADMIN));
+    expect(s.repo.getMeta("santa_menu_all")).toBe("off");
+    for (const id of [21, 23, 24, 25]) expect(s.repo.getUser(id)!.menuButtons).toBeNull();
+    // Свой набор остаётся своим; кнопки в нём, как всегда, идут порядком MENU_CHOICES.
+    expect(s.repo.getUser(22)!.menuButtons).toEqual(["today", "find", "changes", "more"]);
+    expect(row2(quiet(s, 21).pop()!.payload.reply_markup)).toEqual(["🙋 Поддержка", "🗂 Ещё", "🔍 Найти с ИИ"]);
+    expect(String(quiet(s, 25).pop()!.payload.text)).toContain("убрали из меню");
+  });
+
+  it("не админу — нет", async () => {
+    const s = setup();
+    s.repo.touchUser(21, null, "U");
+    await s.bot.handleUpdate(text("/santa_menu", 21));
+    await s.bot.handleUpdate(press("sa:menu:on", 21));
+    expect(s.repo.getMeta("santa_menu_all")).toBeNull();
+    expect(s.repo.getUser(21)!.menuButtons).toBeNull();
+  });
+});
+
 describe("регистрация", () => {
   it("бот не знает человека — спрашивает ФИО, потом пожелания; всё в базе с первого шага", async () => {
     const s = setup();
