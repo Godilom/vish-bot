@@ -155,7 +155,6 @@ function homeView(ctx: BotContext): { text: string; kb: InlineKeyboard } {
     kb.text("✏️ Изменить пожелания", "sa:wish").row();
   }
   kb.text("❓ Что такое Тайный Санта?", "sa:what").row();
-  kb.text(`🚪 Как попасть в ${ROOM}`, "sa:room").row();
   if (inMenu(ctx)) kb.text("↩️ Убрать Санту из меню", "sa:unmenu");
   return { text, kb };
 }
@@ -224,12 +223,13 @@ santaHandlers.callbackQuery("sa:home", async (ctx) => {
 
 santaHandlers.callbackQuery("sa:what", async (ctx) => {
   await ctx.answerCallbackQuery();
-  await show(ctx, whatText(store(ctx)), backKb());
+  // «Как попасть в И-105» — здесь, рядом с «подарки под ёлкой в И-105» (по просьбе владельца).
+  await show(ctx, whatText(store(ctx)), new InlineKeyboard().text(`🚪 Как попасть в ${ROOM}`, "sa:room").row().text("◀️ Тайный Санта", "sa:home"));
 });
 
 santaHandlers.callbackQuery("sa:room", async (ctx) => {
   await ctx.answerCallbackQuery();
-  await show(ctx, roomText(store(ctx)), backKb());
+  await show(ctx, roomText(store(ctx)), new InlineKeyboard().text("◀️ Что такое Тайный Санта", "sa:what").row().text("◀️ Тайный Санта", "sa:home"));
 });
 
 santaHandlers.callbackQuery("sa:unmenu", async (ctx) => {
