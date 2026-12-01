@@ -155,16 +155,16 @@ describe("меню: вторая строка и /santa", () => {
     expect(def.swap).toBe("complaint");
     expect(rows(mainKeyboard("collapsible", def.next))).toEqual([
       ["📅 Сегодня", "📅 Завтра", "🗓 Неделя"],
-      ["🔍 Найти с ИИ", "🎅 Тайный Санта", "🗂 Ещё"],
+      ["🎅 Тайный Санта", "🗂 Ещё", "🔍 Найти с ИИ"],
     ]);
     expect(menuWithoutSanta(def.next, def.swap)).toBeNull();
     // Своё меню: уходит только Поддержка, остальное на месте.
     const own = menuWithSanta(["today", "find", "stream", "more", "complaint"]);
-    expect(own.next).toEqual(["today", "find", "stream", "santa", "more"]);
+    expect(own.next).toEqual(["today", "find", "stream", "more", "santa"]);
     expect(menuWithoutSanta(own.next, own.swap)).toEqual(["today", "find", "stream", "more", "complaint"]);
     // Поддержки в своём меню нет — Санта просто добавляется, и убирается без следа.
     const noSup = menuWithSanta(["today", "find", "more"]);
-    expect(noSup).toEqual({ next: ["today", "find", "santa", "more"], swap: "none" });
+    expect(noSup).toEqual({ next: ["today", "find", "more", "santa"], swap: "none" });
     expect(menuWithoutSanta(noSup.next, noSup.swap)).toEqual(["today", "find", "more"]);
     // Старое правило (Санта занял «Найти») — убрать возвращает «Найти».
     expect(menuWithoutSanta(["today", "tomorrow", "week", "santa", "more", "complaint"], "find")).toBeNull();
@@ -176,8 +176,8 @@ describe("меню: вторая строка и /santa", () => {
     s.repo.updateUser(31, { menuButtons: ["today", "tomorrow", "week", "santa", "more", "complaint"] });
     s.repo.updateUser(32, { menuButtons: ["today", "tomorrow", "week", "stream", "santa", "more", "complaint"] });
     expect(repairSantaMenus(s.repo)).toBe(2);
-    expect(s.repo.getUser(31)!.menuButtons).toEqual(["today", "tomorrow", "week", "find", "santa", "more"]);
-    expect(s.repo.getUser(32)!.menuButtons).toEqual(["today", "tomorrow", "week", "find", "stream", "santa", "more"]);
+    expect(s.repo.getUser(31)!.menuButtons).toEqual(["today", "tomorrow", "week", "santa", "more", "find"]);
+    expect(s.repo.getUser(32)!.menuButtons).toEqual(["today", "tomorrow", "week", "find", "stream", "more", "santa"]);
     expect(s.repo.getUser(33)!.menuButtons).toBeNull();
     // Повторный запуск ничего не трогает.
     expect(repairSantaMenus(s.repo)).toBe(0);
@@ -187,7 +187,7 @@ describe("меню: вторая строка и /santa", () => {
     const s = setup();
     await s.bot.handleUpdate(text("/santa", 7));
     const sent = s.calls.filter((c) => c.method === "sendMessage");
-    expect(row2(sent[0]!.payload.reply_markup)).toEqual(["🔍 Найти с ИИ", "🎅 Тайный Санта", "🗂 Ещё"]);
+    expect(row2(sent[0]!.payload.reply_markup)).toEqual(["🎅 Тайный Санта", "🗂 Ещё", "🔍 Найти с ИИ"]);
     expect(String(sent[1]!.payload.text)).toContain("Тайный Санта в ВИШ");
     expect(JSON.stringify(sent[1]!.payload.reply_markup)).toContain("sa:unmenu");
     // Кнопка меню открывает тот же раздел.
@@ -217,8 +217,8 @@ describe("/santa_menu: Санта в меню у всех, повтор убир
     expect(s.repo.getMeta("santa_menu_all")).toBe("on");
     for (const id of [21, 22, 23, 24]) expect(s.repo.getUser(id)!.menuButtons).toContain("santa");
     // Свой набор: Санта на месте Поддержки, «Найти» остаётся.
-    expect(s.repo.getUser(22)!.menuButtons).toEqual(["today", "find", "santa", "more"]);
-    expect(row2(quiet(s, 21)[0]!.payload.reply_markup)).toEqual(["🔍 Найти с ИИ", "🎅 Тайный Санта", "🗂 Ещё"]);
+    expect(s.repo.getUser(22)!.menuButtons).toEqual(["today", "find", "more", "santa"]);
+    expect(row2(quiet(s, 21)[0]!.payload.reply_markup)).toEqual(["🎅 Тайный Санта", "🗂 Ещё", "🔍 Найти с ИИ"]);
     expect(quiet(s, 22)).toHaveLength(1);
     expect(quiet(s, 23)).toHaveLength(0);
     expect(quiet(s, 24)).toHaveLength(0);

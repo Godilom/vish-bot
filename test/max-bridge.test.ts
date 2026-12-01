@@ -336,12 +336,12 @@ describe("МАКС: один экран и «◀️ Меню»", () => {
     await env.max.handle(env.bot, textFromMax("/santa"));
     const texts = posts(env.calls).map((c) => String(c.body?.text));
     expect(texts.some((t) => t.includes("Тайный Санта в ВИШ"))).toBe(true);
-    expect(env.repo.getUser(env.uid)!.menuButtons).toEqual(["today", "tomorrow", "week", "find", "santa", "more"]);
+    expect(env.repo.getUser(env.uid)!.menuButtons).toEqual(["today", "tomorrow", "week", "santa", "more", "find"]);
     env.calls.length = 0;
     await env.max.handle(env.bot, press("mx:menu", "mid.1"));
     expect(buttonsOf(puts(env.calls)[0]).map((r) => r.map((b) => b.text))).toEqual([
       ["📅 Сегодня", "📅 Завтра", "🗓 Неделя"],
-      ["🔍 Найти с ИИ", "🎅 Тайный Санта", "🗂 Ещё"],
+      ["🎅 Тайный Санта", "🗂 Ещё", "🔍 Найти с ИИ"],
     ]);
   });
 
