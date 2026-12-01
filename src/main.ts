@@ -7,6 +7,7 @@ import { pruneFalseChangeEvents } from "./db/cleanup.js";
 import { PortalClient } from "./portal/client.js";
 import { ScheduleService } from "./schedule/service.js";
 import { createBot, registerCommands } from "./bot/index.js";
+import { createSantaBot, registerSantaCommands } from "./bot/santaBot.js";
 import { repairSantaMenus } from "./bot/santa.js";
 import { Notifier } from "./notify/dispatcher.js";
 import { startScheduler } from "./scheduler/index.js";
@@ -149,6 +150,23 @@ async function main(): Promise<void> {
   if (!deps.inline) logger.warn("inline mode is OFF: open @BotFather → /setinline for this bot, otherwise «@бот 12-23» does nothing in group chats");
   logger.info({ username: bot.botInfo.username, inline: deps.inline }, "bot authorised");
   await registerCommands(bot, deps);
+  deps.mainApi = bot.api;
+
+  // Отдельный бот «Тайный Санта» (решение 157): та же Санта-система, свой токен.
+  // Не пустил токен — ВИШ бот работает дальше, Санта остаётся только в нём.
+  let santaBot: ReturnType<typeof createSantaBot> | null = null;
+  if (config.SANTA_BOT_TOKEN) {
+    try {
+      const sb = createSantaBot(deps, config.SANTA_BOT_TOKEN);
+      await sb.init();
+      await registerSantaCommands(sb, config.ADMIN_IDS);
+      deps.santaApi = sb.api;
+      santaBot = sb;
+      logger.info({ username: sb.botInfo.username }, "santa bot authorised");
+    } catch (err) {
+      logger.error({ err: String(err).slice(0, 200) }, "santa bot not started: SANTA_BOT_TOKEN rejected?");
+    }
+  } else logger.info("santa bot disabled: SANTA_BOT_TOKEN not set");
 
   const notifier = new Notifier(bot.api, repo, service, renderer, config.ADMIN_IDS, webinars, teachers, bot.botInfo.username ?? null);
   // Прямая запись в Google Календарь: без GOOGLE_CLIENT_ID/SECRET — выключена (кнопки нет).
@@ -190,6 +208,9 @@ async function main(): Promise<void> {
 
   const runner = run(bot, { runner: { fetch: { allowed_updates: ["message", "callback_query", "inline_query", "my_chat_member", "channel_post", "poll"] } } });
   logger.info("polling Telegram for updates");
+  const santaRunner = santaBot ? run(santaBot, { runner: { fetch: { allowed_updates: ["message", "callback_query"] } } }) : null;
+  // Санта не должен ронять ВИШ бота: например, 409, пока старый Санта-бот на панели ещё не выключен.
+  void santaRunner?.task()?.catch((err: unknown) => logger.error({ err: String(err).slice(0, 200) }, "santa bot stopped: другой процесс читает этот токен? Выключи старый сервер Санты"));
   // МАКС не должен ронять Telegram: не пустил токен — бот работает дальше без моста.
   if (max) await max.start(bot).catch((err: unknown) => logger.error({ err: String(err).slice(0, 200) }, "MAX bridge not started"));
 
@@ -203,6 +224,7 @@ async function main(): Promise<void> {
     renderer?.stop();
     http?.close();
     if (runner.isRunning()) await runner.stop();
+    if (santaRunner?.isRunning()) await santaRunner.stop();
     db.close();
     process.exit(0);
   };

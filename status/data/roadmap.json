@@ -2419,6 +2419,21 @@
    }
   },
   {
+   "id": "adr-157",
+   "adr": 157,
+   "date": "2026-12-01",
+   "group": "news",
+   "kind": "feature",
+   "title": "Отдельный бот Тайного Санты",
+   "text": "Старый бот Санты работает из ВИШ бота: одна игра и одна база, писать можно в любой из двух.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
+   }
+  },
+  {
    "id": "g-santa-room",
    "date": "2026-12-01",
    "group": "news",

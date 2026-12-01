@@ -89,6 +89,12 @@ const schema = z.object({
    */
   MAX_BOT_TOKEN: z.string().optional().transform((v) => (v && v.trim() ? v.trim() : undefined)),
   /**
+   * Токен отдельного бота «Тайный Санта» (решение 157). Задан — тот же процесс
+   * запускает второго бота только с разделом Санты (src/bot/santaBot.ts):
+   * одна логика и одна база с ВИШ ботом. Пусто — Санта только в ВИШ боте.
+   */
+  SANTA_BOT_TOKEN: z.string().optional().transform((v) => (v && v.trim() ? v.trim() : undefined)),
+  /**
    * Админы бота в МАКС — их id в МАКС (не Telegram): там им открыты /admin,
    * /stats и остальные команды админа. Свой id в МАКС бот пишет по /myid.
    */

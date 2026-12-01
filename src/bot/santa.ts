@@ -18,7 +18,7 @@
  */
 import { Composer, InlineKeyboard } from "grammy";
 import type { Api } from "grammy";
-import type { BotContext } from "./context.js";
+import type { BotContext, Deps } from "./context.js";
 import { clearPending, setPending, takePending } from "./context.js";
 import { BTN, menuFor, menuWithSanta, menuWithoutSanta, normalizeMenu, type SantaSwap } from "./keyboards.js";
 import type { Repo } from "../db/repo.js";
@@ -27,7 +27,7 @@ import { isUnreachable } from "./errors.js";
 import { sleep } from "../time.js";
 import { esc } from "../schedule/format.js";
 import { normalizeHandle } from "../students/known.js";
-import { SantaStore, type SantaPlayer } from "../santa/store.js";
+import { SantaStore, type SantaPlayer, type SantaVia } from "../santa/store.js";
 import { planDraw, unpairedCount } from "../santa/draw.js";
 import { chunkBlocks } from "./handlers/calFeeds.js";
 import { logger } from "../logger.js";
@@ -43,6 +43,8 @@ const WISHES_MAX = 1000;
 const PENDING_TTL = 30 * 60_000;
 
 const store = (ctx: BotContext): SantaStore => new SantaStore(ctx.deps.repo.db);
+/** Через какого бота пришло обновление (решение 157). */
+const viaOf = (ctx: BotContext): SantaVia => (ctx.santaBot ? "santa" : "vish");
 const discussed = `обсуждается в <a href="${SANTA_CHAT_URL}">беседе по Тайному Санте</a>`;
 
 export function moneyLine(s: SantaStore): string {
@@ -128,6 +130,8 @@ export function repairSantaMenus(repo: MenuRepo & Pick<Repo, "listUsers">): numb
 }
 
 function inMenu(ctx: BotContext): boolean {
+  // В отдельном Санта-боте нижнего меню ВИШ бота нет.
+  if (ctx.santaBot) return false;
   return !!normalizeMenu(ctx.user.menuButtons)?.includes("santa");
 }
 
@@ -173,7 +177,7 @@ async function show(ctx: BotContext, text: string, kb: InlineKeyboard): Promise<
   await ctx.reply(text, opts);
 }
 
-async function openHome(ctx: BotContext): Promise<void> {
+export async function openHome(ctx: BotContext): Promise<void> {
   const { text, kb } = homeView(ctx);
   await show(ctx, text, kb);
 }
@@ -206,7 +210,7 @@ async function askWishes(ctx: BotContext): Promise<void> {
 
 /** /santa: Санта встаёт в меню (на место «🙋 Поддержка») и открывается раздел. */
 santaHandlers.command("santa", async (ctx) => {
-  if (!inMenu(ctx)) {
+  if (!ctx.santaBot && !inMenu(ctx)) {
     putSanta(ctx.deps.repo, ctx.user);
     if (ctx.user.menuMode !== "hidden") await ctx.reply(`🎄 Кнопка «${BTN.santa}» теперь в меню внизу, на месте Поддержки (она по команде /support).`, { reply_markup: menuFor(ctx.user) });
   }
@@ -262,7 +266,7 @@ santaHandlers.callbackQuery("sa:name:known", async (ctx) => {
     await ctx.answerCallbackQuery();
     return askName(ctx);
   }
-  store(ctx).setName(ctx.user.id, known);
+  store(ctx).setName(ctx.user.id, known, viaOf(ctx));
   await ctx.answerCallbackQuery({ text: "Окаюшки, записал" });
   await askWishes(ctx);
 });
@@ -307,7 +311,7 @@ santaHandlers.callbackQuery("sa:w:ok", async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Обновил пожелания" });
     // Санта этого человека уже знает старые пожелания — сообщаем новые.
     const santa = s.santaOf(me.userId);
-    if (santa) await notify(ctx.api, santa.userId, `🎅 Твой подопечный <b>${esc(me.name)}</b> обновил пожелания:\n\n${esc(me.wishes)}`);
+    if (santa) await notify(ctx, santa.userId, `🎅 Твой подопечный <b>${esc(me.name)}</b> обновил пожелания:\n\n${esc(me.wishes)}`);
     return openHome(ctx);
   }
   s.finish(ctx.user.id);
@@ -336,7 +340,7 @@ santaHandlers.on("message:text", async (ctx, next) => {
   const s = store(ctx);
   if (p.kind === "santa-name") {
     if (text.length < 2 || text.length > NAME_MAX) return void (await ctx.reply(`ФИО — от 2 до ${NAME_MAX} символов. Напиши ещё раз:`));
-    s.setName(ctx.user.id, text);
+    s.setName(ctx.user.id, text, viaOf(ctx));
     setPending(ctx.deps, ctx.user.id, { kind: "santa-name" }, PENDING_TTL);
     const done = s.player(ctx.user.id)?.done;
     await ctx.reply(`<b>${esc(text)}</b> — это твоё имя?\n\nМне запомнить тебя так? Если всё ок, смело жми «Да». Не нравится — просто напиши новое.`, {
@@ -347,7 +351,7 @@ santaHandlers.on("message:text", async (ctx, next) => {
   }
   if (!text || text.length > WISHES_MAX) return void (await ctx.reply(`Пожелания — до ${WISHES_MAX} символов. Напиши покороче:`));
   if (!s.player(ctx.user.id)) return askName(ctx);
-  s.setWishes(ctx.user.id, text);
+  s.setWishes(ctx.user.id, text, viaOf(ctx));
   await confirmWishes(ctx, text);
 });
 
@@ -355,15 +359,28 @@ santaHandlers.on("message:text", async (ctx, next) => {
 
 const admin = santaHandlers.filter((ctx) => ctx.isAdmin);
 
-async function notify(api: Api, userId: number, text: string): Promise<boolean> {
-  try {
-    await api.sendMessage(userId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
-    return true;
-  } catch (err) {
-    logger.info({ userId, err: String(err) }, "santa: message not delivered");
-    return false;
+/**
+ * Написать участнику. Сначала — через бота, через которого он записывался;
+ * не вышло (не запускал его или заблокировал) — через другого. Telegram даёт
+ * человеку один id во всех ботах, поэтому адрес тот же (решение 157).
+ */
+export async function notifyPlayer(deps: Pick<Deps, "repo" | "santaApi" | "mainApi">, fallback: Api, userId: number, text: string): Promise<boolean> {
+  const via = new SantaStore(deps.repo.db).player(userId)?.via ?? "vish";
+  const main = deps.mainApi ?? fallback;
+  const santa = deps.santaApi ?? null;
+  const order = (via === "santa" ? [santa, main] : [main, santa]).filter((a): a is Api => !!a);
+  for (const api of order) {
+    try {
+      await api.sendMessage(userId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+      return true;
+    } catch (err) {
+      logger.info({ userId, err: String(err).slice(0, 200) }, "santa: message not delivered");
+    }
   }
+  return false;
 }
+
+const notify = (ctx: BotContext, userId: number, text: string): Promise<boolean> => notifyPlayer(ctx.deps, ctx.api, userId, text);
 
 /** «/money 500», «/money 1 000 ₽» → 500, 1000. */
 export function parseMoney(raw: string): number | null {
@@ -451,7 +468,7 @@ export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPl
     `🎅 <b>Тайный Санта</b>: записались <b>${done.length}</b>${players.length > done.length ? `, не закончили ${players.length - done.length}` : ""}${drawn ? `; без пары ${unpaired}` : ""}.`,
   ];
   players.forEach((p, i) => {
-    const lines = [`<b>${i + 1}. ${esc(p.name)}</b>${p.done ? "" : " — <i>не закончил регистрацию</i>"}`, `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`];
+    const lines = [`<b>${i + 1}. ${esc(p.name)}</b>${p.via === "santa" ? " · через Санта-бота" : ""}${p.done ? "" : " — <i>не закончил регистрацию</i>"}`, `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`];
     if (p.done && drawn) {
       const to = p.recipientId != null ? byId.get(p.recipientId) : null;
       const from = s.santaOf(p.userId);
@@ -531,7 +548,7 @@ admin.callbackQuery("sa:draw:go", async (ctx) => {
   let sent = 0;
   for (const [giver, to] of plan.added) {
     const rec = byId.get(to);
-    if (rec && (await notify(ctx.api, giver, recipientText(s, rec, plan.reassigned.includes(giver))))) sent++;
+    if (rec && (await notify(ctx, giver, recipientText(s, rec, plan.reassigned.includes(giver))))) sent++;
   }
   logger.info({ pairs: plan.added.size, sent }, "santa: draw");
   await ctx.reply(`🎲 Готово: новых пар ${plan.added.size}, сообщений доставлено ${sent}.${plan.reassigned.length ? ` У ${plan.reassigned.length} чел. поменялся подопечный — им ушло отдельное сообщение.` : ""}\n\nПроверить — /stata_santa`);
@@ -557,8 +574,8 @@ admin.callbackQuery(/^sa:del:(\d+)$/, async (ctx) => {
   if (!p) return void (await ctx.answerCallbackQuery({ text: "Уже убран" }));
   const { santaId } = s.remove(userId);
   await ctx.answerCallbackQuery({ text: "Убрал" });
-  if (santaId != null && santaId !== userId) await notify(ctx.api, santaId, "🎅 Твой подопечный выбыл из Тайного Санты. Нового подопечного пришлю, когда админ распределит оставшихся.");
-  await notify(ctx.api, userId, "🎅 Тебя убрали из игры Тайный Санта. Если это ошибка, напиши в поддержку: /support");
+  if (santaId != null && santaId !== userId) await notify(ctx, santaId, "🎅 Твой подопечный выбыл из Тайного Санты. Нового подопечного пришлю, когда админ распределит оставшихся.");
+  await notify(ctx, userId, `🎅 Тебя убрали из игры Тайный Санта. Если это ошибка, напиши в <a href="${SANTA_CHAT_URL}">беседу Тайного Санты</a>.`);
   await ctx.reply(`Убрал <b>${esc(p.name)}</b>.${santaId != null ? " Его Санта без подопечного — распредели оставшихся в /stata_santa." : ""}`, { parse_mode: "HTML" });
 });
 
@@ -586,7 +603,10 @@ const menuVisible = (u: User): boolean => u.menuMode !== "hidden" && (!!u.groupK
 
 const santaMenuOn = (ctx: BotContext): boolean => ctx.deps.repo.getMeta(SANTA_MENU_META) === "on";
 
-admin.command("santa_menu", async (ctx) => {
+// Меню ВИШ бота: в отдельном Санта-боте этих команд нет.
+const mainAdmin = admin.filter((ctx) => !ctx.santaBot);
+
+mainAdmin.command("santa_menu", async (ctx) => {
   const on = !santaMenuOn(ctx);
   const targets = santaMenuTargets(ctx.deps.repo.listUsers({ onlyActive: true }), on);
   const shown = targets.filter(menuVisible).length;
@@ -599,7 +619,7 @@ admin.command("santa_menu", async (ctx) => {
   });
 });
 
-admin.callbackQuery(/^sa:menu:(on|off)$/, async (ctx) => {
+mainAdmin.callbackQuery(/^sa:menu:(on|off)$/, async (ctx) => {
   const on = ctx.match[1] === "on";
   await ctx.editMessageReplyMarkup().catch(() => undefined);
   // Нажали старую кнопку после того, как уже переключили: ничего не делаем.

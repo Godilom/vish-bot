@@ -1,4 +1,4 @@
-import type { Context, SessionFlavor } from "grammy";
+import type { Api, Context, SessionFlavor } from "grammy";
 import type { Config } from "../config.js";
 import type { Repo, User } from "../db/repo.js";
 import type { ScheduleService } from "../schedule/service.js";
@@ -90,6 +90,12 @@ export interface Deps {
   botUsername: string | null;
   pending: Map<number, PendingState>;
   startedAt: Date;
+  /**
+   * Отдельный бот «Тайный Санта» (SANTA_BOT_TOKEN) и сам ВИШ бот: Санта пишет
+   * человеку через того бота, через которого он записался (src/bot/santa.ts).
+   */
+  santaApi?: Api | null;
+  mainApi?: Api | null;
   /** Мост в мессенджер МАКС (MAX_BOT_TOKEN); null — бот только в Telegram. */
   max?: MaxBridge | null;
 }
@@ -98,6 +104,8 @@ export interface BotContextFlavor {
   deps: Deps;
   user: User;
   isAdmin: boolean;
+  /** Обновление пришло в отдельного бота «Тайный Санта», а не в ВИШ бота. */
+  santaBot?: boolean;
 }
 
 export type BotContext = Context & BotContextFlavor & SessionFlavor<Record<string, never>>;
