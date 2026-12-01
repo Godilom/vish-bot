@@ -143,7 +143,7 @@ export const INPUT_HINT = "14-24, Иванова, матан, 15.10";
  * 🧩 Кнопки внизу). Порядок списка — порядок в меню: свои кнопки встают
  * между «Найти» и «Ещё», а набор по умолчанию даёт ровно меню 2 × 3.
  */
-export const MENU_CHOICES = ["today", "tomorrow", "week", "find", "changes", "ppa", "calendar", "groups", "teachers", "poisk", "stream", "ask", "settings", "help", "santa", "more", "complaint"] as const;
+export const MENU_CHOICES = ["today", "tomorrow", "week", "find", "changes", "ppa", "calendar", "groups", "teachers", "poisk", "stream", "ask", "settings", "help", "more", "complaint", "santa"] as const;
 export type MenuButton = (typeof MENU_CHOICES)[number];
 /**
  * Меню по умолчанию. Вторая строка — «Поддержка · Ещё · Найти» (по просьбе
@@ -151,6 +151,13 @@ export type MenuButton = (typeof MENU_CHOICES)[number];
  * этот — как записан здесь.
  */
 export const DEFAULT_MENU: readonly MenuButton[] = ["today", "tomorrow", "week", "complaint", "more", "find"];
+/**
+ * Меню по умолчанию с Сантой: он ровно в слоте «🙋 Поддержка», остальные
+ * кнопки не двигаются — «Санта · Ещё · Найти с ИИ» (решение 156).
+ * «santa» в MENU_CHOICES стоит после «complaint» по той же причине: в своём
+ * наборе Санта встаёт туда же, где была Поддержка.
+ */
+const DEFAULT_SANTA_MENU: readonly MenuButton[] = DEFAULT_MENU.map((b) => (b === "complaint" ? "santa" : b));
 
 /**
  * Что Санта занял в меню: «complaint» — встал на место «🙋 Поддержка»;
@@ -207,6 +214,7 @@ export function normalizeMenu(list: readonly string[] | null | undefined): MenuB
   const set = new Set(list);
   const picked = MENU_CHOICES.filter((b) => set.has(b));
   if (!picked.some((b) => MENU_KEEP_ONE.includes(b))) return normalizeMenu([...picked, "more"]);
+  if (picked.length === DEFAULT_SANTA_MENU.length && DEFAULT_SANTA_MENU.every((b) => set.has(b))) return [...DEFAULT_SANTA_MENU];
   return picked.length === DEFAULT_MENU.length && DEFAULT_MENU.every((b) => set.has(b)) ? null : picked;
 }
 
