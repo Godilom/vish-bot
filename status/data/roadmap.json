@@ -2419,6 +2419,20 @@
    }
   },
   {
+   "id": "g-santa-room",
+   "date": "2026-12-01",
+   "group": "news",
+   "kind": "fix",
+   "title": "Как попасть в И-105 внутри раздела о Санте",
+   "text": "Кнопка про И-105 переехала с главного экрана Санты в Что такое Тайный Санта.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
+   }
+  },
+  {
    "id": "g-forget",
    "date": "2026-09-15",
    "group": "base",

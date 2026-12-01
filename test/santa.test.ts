@@ -302,7 +302,12 @@ describe("регистрация", () => {
 
   it("«Что такое Тайный Санта»: бюджет и место — «обсуждается в беседе» со ссылкой, пока админ не задал", async () => {
     const s = setup();
+    // На главном экране «Как попасть в И-105» нет — она в «Что такое Тайный Санта».
+    await s.bot.handleUpdate(text("/santa", 7));
+    const kbOf = () => JSON.stringify(s.calls.filter((c) => c.method === "sendMessage" || c.method === "editMessageText").pop()?.payload.reply_markup);
+    expect(kbOf()).not.toContain("sa:room");
     await s.bot.handleUpdate(press("sa:what", 7));
+    expect(kbOf()).toContain("sa:room");
     expect(lastText(s)).toContain(`обсуждается в <a href="${SANTA_CHAT_URL}">беседе по Тайному Санте</a>`);
     expect(lastText(s)).toContain("Дарение подарков пройдёт:");
     await s.bot.handleUpdate(text("/money 700", ADMIN));
