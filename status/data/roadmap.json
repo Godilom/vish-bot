@@ -2433,20 +2433,6 @@
    }
   },
   {
-   "id": "g-santa-slot",
-   "date": "2026-12-01",
-   "group": "news",
-   "kind": "fix",
-   "title": "Санта ровно на месте Поддержки",
-   "text": "Кнопка Санты встаёт в тот же слот, где была Поддержка, остальные кнопки меню не сдвигаются.",
-   "status": "progress",
-   "review": {
-    "claude": "ok",
-    "author": "none",
-    "senior": "none"
-   }
-  },
-  {
    "id": "g-forget",
    "date": "2026-09-15",
    "group": "base",
