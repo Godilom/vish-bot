@@ -143,14 +143,15 @@ export const INPUT_HINT = "14-24, Иванова, матан, 15.10";
  * 🧩 Кнопки внизу). Порядок списка — порядок в меню: свои кнопки встают
  * между «Найти» и «Ещё», а набор по умолчанию даёт ровно меню 2 × 3.
  */
-export const MENU_CHOICES = ["today", "tomorrow", "week", "find", "changes", "ppa", "calendar", "groups", "teachers", "poisk", "stream", "ask", "settings", "help", "santa", "more", "complaint"] as const;
+export const MENU_CHOICES = ["today", "tomorrow", "week", "find", "changes", "ppa", "calendar", "groups", "teachers", "poisk", "stream", "ask", "settings", "help", "more", "complaint", "santa"] as const;
 export type MenuButton = (typeof MENU_CHOICES)[number];
 /**
- * Меню по умолчанию. Вторая строка — «Поддержка · Ещё · Найти» (по просьбе
- * владельца, решение 154): свои наборы кнопок идут порядком MENU_CHOICES, а
- * этот — как записан здесь.
+ * Меню по умолчанию: вторая строка «Найти с ИИ · Ещё · Поддержка» (как до
+ * решения 154; владелец вернул порядок 2026-12-01). «santa» в MENU_CHOICES
+ * стоит последней, после «complaint»: Санта встаёт ровно в слот Поддержки и
+ * остальные кнопки не двигаются — «Найти с ИИ · Ещё · Тайный Санта».
  */
-export const DEFAULT_MENU: readonly MenuButton[] = ["today", "tomorrow", "week", "complaint", "more", "find"];
+export const DEFAULT_MENU: readonly MenuButton[] = ["today", "tomorrow", "week", "find", "more", "complaint"];
 
 /**
  * Что Санта занял в меню: «complaint» — встал на место «🙋 Поддержка»;
