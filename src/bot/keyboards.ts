@@ -30,7 +30,7 @@ export const BTN = {
   more: "🗂 Ещё",
   /** 🙋, а не 💬: 💬 — у «Спросить ИИ», одна иконка на два раздела путала, куда писать вопрос. */
   complaint: "🙋 Поддержка",
-  /** Сезонная: встаёт во вторую строку по /santa (src/bot/santa.ts). */
+  /** Сезонная: /santa ставит её на место «🎓 Поток» или седьмой кнопкой (src/bot/santa.ts). */
   santa: "🎅 Тайный Санта",
   // Кнопки, которые можно вынести вниз из панелей (⚙️ → 🧩 Кнопки внизу):
   // подписи — как в панелях «Найти» и «Ещё», чтобы человек узнал кнопку.
@@ -153,20 +153,31 @@ export type MenuButton = (typeof MENU_CHOICES)[number];
 export const DEFAULT_MENU: readonly MenuButton[] = ["today", "tomorrow", "week", "complaint", "more", "find"];
 
 /**
- * Меню с «🎅 Тайный Санта» (/santa): Санта встаёт на место «🔍 Найти», и
- * вторая строка у всех, у кого меню как у всех, — «Санта · Ещё · Поддержка».
+ * Что Санта занял в меню: «stream» — встал на место «🎓 Поток»; «none» —
+ * добавлен седьмой кнопкой; «find» — старое правило (до решения 156 Санта
+ * вставал на место «🔍 Найти»). Помним в meta (santa:swap:<id>), чтобы
+ * «убрать Санту» вернуло ровно то, что было.
  */
-export function menuWithSanta(list: readonly string[] | null | undefined): MenuButton[] {
+export type SantaSwap = "stream" | "none" | "find";
+
+/**
+ * Меню с «🎅 Тайный Санта» (/santa, /santa_menu). Есть «🎓 Поток» — Санта
+ * встаёт на его место; нет — добавляется седьмой кнопкой. «🔍 Найти с ИИ»
+ * остаётся у всех (решение 156, по просьбе владельца).
+ */
+export function menuWithSanta(list: readonly string[] | null | undefined): { next: MenuButton[]; swap: SantaSwap } {
   const base = normalizeMenu(list) ?? [...DEFAULT_MENU];
-  if (base.includes("santa")) return base;
-  return normalizeMenu([...base.filter((b) => b !== "find"), "santa"]) ?? [...DEFAULT_MENU];
+  if (base.includes("santa")) return { next: base, swap: "none" };
+  const swap: SantaSwap = base.includes("stream") ? "stream" : "none";
+  const next = normalizeMenu([...base.filter((b) => b !== "stream"), "santa"]) ?? [...DEFAULT_MENU];
+  return { next, swap };
 }
 
-/** Убрать Санту из меню и вернуть «🔍 Найти» на место; совпало с меню по умолчанию — null. */
-export function menuWithoutSanta(list: readonly string[] | null | undefined): MenuButton[] | null {
+/** Убрать Санту из меню и вернуть то, что он занял; совпало с меню по умолчанию — null. */
+export function menuWithoutSanta(list: readonly string[] | null | undefined, swap: SantaSwap): MenuButton[] | null {
   const base = normalizeMenu(list);
   if (!base?.includes("santa")) return base;
-  return normalizeMenu([...base.filter((b) => b !== "santa"), "find"]);
+  return normalizeMenu([...base.filter((b) => b !== "santa"), ...(swap === "none" ? [] : [swap])]);
 }
 /** Хотя бы одна из них остаётся в меню: через них возвращают меню как было. */
 export const MENU_KEEP_ONE: readonly MenuButton[] = ["more", "settings"];
