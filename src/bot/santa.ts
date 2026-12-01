@@ -2,7 +2,7 @@
  * 🎅 Тайный Санта ВИШ (решение 154): сезонный раздел бота на праздники.
  *
  * Путь участника: /santa (или кнопка «🎅 Тайный Санта», которую /santa ставит
- * в меню на место «🎓 Поток» или седьмой кнопкой) → «✍️ Участвовать» → ФИО (если бот знает человека —
+ * в меню на место «🙋 Поддержка») → «✍️ Участвовать» → ФИО (если бот знает человека —
  * подставляет и спрашивает «это ты?») → пожелания → «✅ Да, всё верно».
  * Регистрация хранится в базе с первого шага: перезапуск бота её не теряет.
  *
@@ -89,13 +89,13 @@ const swapKey = (userId: number): string => `santa:swap:${userId}`;
 /** Что Санта занял у человека; записи нет — его поставили по старому правилу, на место «Найти». */
 function readSwap(repo: Pick<Repo, "getMeta">, userId: number): SantaSwap {
   const v = repo.getMeta(swapKey(userId));
-  return v === "stream" || v === "none" ? v : "find";
+  return v === "complaint" || v === "none" ? v : "find";
 }
 
 type MenuRepo = Pick<Repo, "getMeta" | "setMeta" | "updateUser">;
 type MenuUser = Pick<User, "id" | "menuButtons">;
 
-/** Поставить Санту в меню (на место «Поток» или седьмой кнопкой) и запомнить, что он занял. */
+/** Поставить Санту в меню (на место «Поддержка») и запомнить, что он занял. */
 export function putSanta(repo: MenuRepo, user: MenuUser): void {
   const { next, swap } = menuWithSanta(user.menuButtons);
   repo.setMeta(swapKey(user.id), swap);
@@ -205,11 +205,11 @@ async function askWishes(ctx: BotContext): Promise<void> {
 
 // ---------- вход ----------
 
-/** /santa: Санта встаёт в меню (на место «🎓 Поток» или седьмой кнопкой) и открывается раздел. */
+/** /santa: Санта встаёт в меню (на место «🙋 Поддержка») и открывается раздел. */
 santaHandlers.command("santa", async (ctx) => {
   if (!inMenu(ctx)) {
     putSanta(ctx.deps.repo, ctx.user);
-    if (ctx.user.menuMode !== "hidden") await ctx.reply(`🎄 Кнопка «${BTN.santa}» теперь в меню внизу.`, { reply_markup: menuFor(ctx.user) });
+    if (ctx.user.menuMode !== "hidden") await ctx.reply(`🎄 Кнопка «${BTN.santa}» теперь в меню внизу, на месте Поддержки (она по команде /support).`, { reply_markup: menuFor(ctx.user) });
   }
   await openHome(ctx);
 });
@@ -558,7 +558,7 @@ admin.callbackQuery(/^sa:del:(\d+)$/, async (ctx) => {
   const { santaId } = s.remove(userId);
   await ctx.answerCallbackQuery({ text: "Убрал" });
   if (santaId != null && santaId !== userId) await notify(ctx.api, santaId, "🎅 Твой подопечный выбыл из Тайного Санты. Нового подопечного пришлю, когда админ распределит оставшихся.");
-  await notify(ctx.api, userId, "🎅 Тебя убрали из игры Тайный Санта. Если это ошибка — напиши в 🙋 Поддержку.");
+  await notify(ctx.api, userId, "🎅 Тебя убрали из игры Тайный Санта. Если это ошибка, напиши в поддержку: /support");
   await ctx.reply(`Убрал <b>${esc(p.name)}</b>.${santaId != null ? " Его Санта без подопечного — распредели оставшихся в /stata_santa." : ""}`, { parse_mode: "HTML" });
 });
 
@@ -566,14 +566,14 @@ admin.callbackQuery(/^sa:del:(\d+)$/, async (ctx) => {
 
 /**
  * /santa_menu — переключатель для админа: первый раз кладёт «🎅 Тайный Санта»
- * в нижнее меню всем (как /santa: на место «🎓 Поток» или седьмой кнопкой), повтор убирает её у
+ * в нижнее меню всем (как /santa: на место «🙋 Поддержка»), повтор убирает её у
  * всех. Каждому, у кого меню видно, приходит тихое сообщение с новым меню:
  * нижние кнопки в Telegram меняются только новым сообщением от бота.
  * Включено ли — в meta (santa_menu_all), чтобы повтор после перезапуска тоже
  * выключал.
  */
 export const SANTA_MENU_META = "santa_menu_all";
-export const SANTA_MENU_ON_TEXT = `🎄 Внизу появилась кнопка «${BTN.santa}»: запишись в игру и узнай, кому даришь подарок. Не нужна? В разделе есть «↩️ Убрать Санту из меню».`;
+export const SANTA_MENU_ON_TEXT = `🎄 Внизу появилась кнопка «${BTN.santa}»: запишись в игру и узнай, кому даришь подарок. Поддержка пока по команде /support. Не нужна кнопка? В разделе есть «↩️ Убрать Санту из меню».`;
 export const SANTA_MENU_OFF_TEXT = `🎄 Кнопку «${BTN.santa}» убрали из меню, оно снова как раньше. Раздел Санты открывается командой /santa.`;
 
 /** Кому меняем меню: включаем — всем, у кого Санты нет; выключаем — всем, у кого есть. */

@@ -30,7 +30,7 @@ export const BTN = {
   more: "🗂 Ещё",
   /** 🙋, а не 💬: 💬 — у «Спросить ИИ», одна иконка на два раздела путала, куда писать вопрос. */
   complaint: "🙋 Поддержка",
-  /** Сезонная: /santa ставит её на место «🎓 Поток» или седьмой кнопкой (src/bot/santa.ts). */
+  /** Сезонная: /santa ставит её на место «🙋 Поддержка» (src/bot/santa.ts). */
   santa: "🎅 Тайный Санта",
   // Кнопки, которые можно вынести вниз из панелей (⚙️ → 🧩 Кнопки внизу):
   // подписи — как в панелях «Найти» и «Ещё», чтобы человек узнал кнопку.
@@ -153,23 +153,23 @@ export type MenuButton = (typeof MENU_CHOICES)[number];
 export const DEFAULT_MENU: readonly MenuButton[] = ["today", "tomorrow", "week", "complaint", "more", "find"];
 
 /**
- * Что Санта занял в меню: «stream» — встал на место «🎓 Поток»; «none» —
- * добавлен седьмой кнопкой; «find» — старое правило (до решения 156 Санта
- * вставал на место «🔍 Найти»). Помним в meta (santa:swap:<id>), чтобы
- * «убрать Санту» вернуло ровно то, что было.
+ * Что Санта занял в меню: «complaint» — встал на место «🙋 Поддержка»;
+ * «none» — Поддержки в своём меню не было, Санта добавлен; «find» — старое
+ * правило (до решения 156 Санта вставал на место «🔍 Найти»). Помним в meta
+ * (santa:swap:<id>), чтобы «убрать Санту» вернуло ровно то, что было.
  */
-export type SantaSwap = "stream" | "none" | "find";
+export type SantaSwap = "complaint" | "none" | "find";
 
 /**
- * Меню с «🎅 Тайный Санта» (/santa, /santa_menu). Есть «🎓 Поток» — Санта
- * встаёт на его место; нет — добавляется седьмой кнопкой. «🔍 Найти с ИИ»
- * остаётся у всех (решение 156, по просьбе владельца).
+ * Меню с «🎅 Тайный Санта» (/santa, /santa_menu): Санта встаёт на место
+ * «🙋 Поддержка», «🔍 Найти с ИИ» остаётся у всех (решение 156, по просьбе
+ * владельца). Пока Санта в меню, Поддержка открывается командой /support.
  */
 export function menuWithSanta(list: readonly string[] | null | undefined): { next: MenuButton[]; swap: SantaSwap } {
   const base = normalizeMenu(list) ?? [...DEFAULT_MENU];
   if (base.includes("santa")) return { next: base, swap: "none" };
-  const swap: SantaSwap = base.includes("stream") ? "stream" : "none";
-  const next = normalizeMenu([...base.filter((b) => b !== "stream"), "santa"]) ?? [...DEFAULT_MENU];
+  const swap: SantaSwap = base.includes("complaint") ? "complaint" : "none";
+  const next = normalizeMenu([...base.filter((b) => b !== "complaint"), "santa"]) ?? [...DEFAULT_MENU];
   return { next, swap };
 }
 
