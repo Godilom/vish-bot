@@ -1,3 +1,4 @@
+import { describePortalError } from "../../portal/http.js";
 import { Composer, InlineKeyboard } from "grammy";
 import type { BotContext } from "../context.js";
 import { clearPending, setPending, takePending } from "../context.js";
@@ -182,6 +183,13 @@ function pushState(ctx: BotContext, provider: "google" | "yandex"): string {
   return `ключи заданы, кнопка — ${mode} · подключено ${n.ok ?? 0}${n.revoked || n.gone ? ` · сломалось ${(n.revoked ?? 0) + (n.gone ?? 0)}` : ""}${n.off ? ` · отключили ${n.off}` : ""}`;
 }
 
+/** Портал лежит по сети — строкой в /health: видно, что дело не в боте. */
+function portalDownLine(since: number | null): string {
+  if (since == null) return "";
+  const at = new Date(since).toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" });
+  return `⚠️ Портал tt.chuvsu.ru не отвечает по сети с ${at} МСК: запросы к нему на паузе, бот проверяет его сам`;
+}
+
 function healthText(ctx: BotContext): string {
   const deps = ctx.deps;
   const p = deps.repo.lastPollRun();
@@ -197,6 +205,7 @@ function healthText(ctx: BotContext): string {
     `Аптайм: ${up} мин · RSS ${Math.round(mem.rss / 1048576)} МБ · Node ${process.version}`,
     `Последний опрос: ${lastPoll(deps)}${p ? ` · страниц/групп: ${p.groupsTotal ?? "?"} · изменений: ${p.groupsChanged ?? 0} · событий: ${p.events ?? 0}` : ""}`,
     p?.error ? `Ошибка: <code>${esc(p.error).slice(0, 300)}</code>` : "",
+    portalDownLine(deps.service.portalDownSince()),
     `Учебный год: ${deps.service.academicYear}/${deps.service.academicYear + 1}`,
     `Неделя 1 осень: ${anchor1 ?? "не калибрована"} · весна: ${anchor3 ?? "не калибрована"}`,
     `Групп: ${deps.service.groups().length} · рендер картинок: ${deps.renderer ? "да" : "нет"} · ИИ: ${deps.ask ? deps.config.AI_MODEL : "выкл"} · каналы новостей: ${deps.config.NEWS_CHANNEL_IDS.length} · ИИ-сканер: ${deps.news ? `${deps.repo.listNewsSources(true).length} источн.` : "выкл"}`,
@@ -515,7 +524,7 @@ adminOnly.callbackQuery(/^adm:(\w+)$/, async (ctx, next) => {
         const r = await ctx.deps.service.poll({ force: false });
         await ctx.reply(`Готово за ${Math.round(r.durationMs / 1000)} с: страниц ${r.pagesFetched}, групп с изменениями ${r.groupsChanged.length}, событий ${r.events.length}.${emptyNote(r)}`);
       } catch (err) {
-        await ctx.reply(`Ошибка опроса: <code>${esc(String(err)).slice(0, 500)}</code>`, { parse_mode: "HTML" });
+        await ctx.reply(`Ошибка опроса: ${esc(describePortalError(err)).slice(0, 500)}`, { parse_mode: "HTML" });
       }
       return;
     }

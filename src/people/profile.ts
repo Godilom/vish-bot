@@ -10,6 +10,7 @@
  *
  * Здесь только данные и текст; кнопки и отправка — в src/bot/people.ts.
  */
+import { isNetworkError, networkCause } from "../portal/http.js";
 import type { Deps } from "../bot/context.js";
 import type { User, WebinarRow } from "../db/repo.js";
 import type { TeacherRef } from "../portal/teachers.js";
@@ -184,6 +185,8 @@ export interface LoadedLessons {
   fullName: string | null;
   /** Портал не ответил: это не «пар нет», так и надо сказать. */
   failed: boolean;
+  /** Портал лежит по сети (а не сломался разбор): другой текст и без «ошибки». */
+  down?: boolean;
 }
 
 /** Пары человека за [from, to]. */
@@ -195,13 +198,24 @@ export async function profileLessons(deps: Deps, p: PersonProfile, from: LocalDa
       deps.teachers.noteFromLessons(p.teacher.id, fullName ?? p.name, lessons);
       return { lessons, fullName, failed: false };
     } catch (err) {
-      logger.warn({ err: String(err), teacher: p.teacher.id }, "people: teacher schedule failed");
-      return { lessons: [], fullName: null, failed: true };
+      const down = isNetworkError(err);
+      logger.warn({ err: down ? (networkCause(err) ?? "network") : String(err), teacher: p.teacher.id }, down ? "people: portal unreachable" : "people: teacher schedule failed");
+      return { lessons: [], fullName: null, failed: true, down };
     }
   }
   if (p.webinar) return { lessons: webinarLessons(deps, p.webinar, from, to), fullName: null, failed: false };
   if (p.group) return { lessons: filterSubgroup(groupLessons(deps, p.group, from, to), p.student?.subgroup ?? null), fullName: null, failed: false };
   return { lessons: [], fullName: null, failed: false };
+}
+
+/**
+ * Почему расписания нет. Портал лежит по сети — так и говорим: расписание
+ * преподавателя бот берёт только оттуда, и ждать на кнопке бесполезно.
+ */
+export function failedText(loaded: Pick<LoadedLessons, "down">): string {
+  return loaded.down
+    ? "⚠️ Сайт расписания ЧувГУ сейчас не отвечает, а расписание преподавателей бот берёт оттуда. Загляни через несколько минут: стрелки под карточкой попробуют снова."
+    : "Не удалось загрузить расписание: портал не ответил. Попробуй позже.";
 }
 
 /** Шапка карточки: иконка, ФИО, пометка (ВИШ), кто это. */
@@ -238,7 +252,7 @@ export async function personDayView(deps: Deps, p: PersonProfile, date: LocalDat
   const loaded = await profileLessons(deps, p, date, date);
   const head = personHead(p, loaded.fullName);
   if (loaded.failed) {
-    const text = `${head}\n\nНе удалось загрузить расписание: портал не ответил. Попробуй позже.`;
+    const text = `${head}\n\n${failedText(loaded)}`;
     return { text, caption: text, lessons: [], failed: true, needsGroup: false };
   }
   const today = todayMsk();
@@ -258,7 +272,7 @@ export async function personWeekView(deps: Deps, p: PersonProfile, anyDate: Loca
   const loaded = await profileLessons(deps, p, monday, addDays(monday, 6));
   const head = personHead(p, loaded.fullName);
   if (loaded.failed) {
-    const text = `${head}\n\nНе удалось загрузить расписание: портал не ответил. Попробуй позже.`;
+    const text = `${head}\n\n${failedText(loaded)}`;
     return { text, caption: text, lessons: [], failed: true, needsGroup: false, monday };
   }
   const byDate = groupByDate(loaded.lessons);

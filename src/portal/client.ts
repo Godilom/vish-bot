@@ -1,7 +1,7 @@
 import { parseGroupButtons, parseGroupName, parseGroupSchedule, parseTeacherButtons, parseTeacherInfo, parseTeacherSchedule, parseWebinars, type ParsedScheduleDay } from "chuvsu-js/parsers";
 import type { TeacherInfo, Webinar } from "chuvsu-js";
 import { isPpaPage, parsePpaPage, type PpaItem } from "./ppa.js";
-import { PortalHttp, PortalHttpError, type PortalHttpOptions } from "./http.js";
+import { PortalHttp, PortalHttpError, isNetworkError, type PortalHttpOptions } from "./http.js";
 import { isLoginPage, parseAcademicYear, parseBanner, parsePeriod, parseWeekMarker, type WeekMarker } from "./pageMeta.js";
 import type { Period } from "../schedule/model.js";
 import { sha1 } from "../schedule/model.js";
@@ -137,6 +137,10 @@ export class PortalClient {
           logger.info({ mode: "account" }, "portal: session established");
           return;
         } catch (err) {
+          // Портал лежит по сети — учётка тут ни при чём. Раньше бот и тогда
+          // садился гостем на полчаса, и после возвращения портала карточки
+          // преподавателей ещё 30 минут писали «портал не ответил».
+          if (isNetworkError(err)) throw err;
           this.degraded = true;
           this.degradedAt = Date.now();
           this.lastError = String(err).slice(0, 200);

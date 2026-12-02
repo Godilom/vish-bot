@@ -1,6 +1,7 @@
 import type { ParsedScheduleDay } from "chuvsu-js/parsers";
 import type { Repo } from "../db/repo.js";
 import type { PortalClient } from "../portal/client.js";
+import { describePortalError } from "../portal/http.js";
 import { logger } from "../logger.js";
 import { addDays, mondayOf, todayMsk, type LocalDate } from "../time.js";
 import { buildLogicalGroups, logicalKeyFor, type LogicalGroup } from "./groups.js";
@@ -81,6 +82,11 @@ export class ScheduleService {
     private readonly portal: PortalClient,
     private readonly opts: ScheduleServiceOptions,
   ) {}
+
+  /** С какого времени портал не отвечает по сети (мс); null — отвечает. */
+  portalDownSince(): number | null {
+    return this.portal.http?.downSince ?? null;
+  }
 
   // ---------- academic calendar ----------
 
@@ -422,7 +428,7 @@ export class ScheduleService {
       return result;
     } catch (err) {
       result.durationMs = Date.now() - started;
-      this.repo.finishPollRun(runId, { ok: false, groupsTotal: result.groupsTotal, groupsChanged: result.groupsChanged.length, events: result.events.length, error: String(err) });
+      this.repo.finishPollRun(runId, { ok: false, groupsTotal: result.groupsTotal, groupsChanged: result.groupsChanged.length, events: result.events.length, error: describePortalError(err) });
       throw err;
     }
   }

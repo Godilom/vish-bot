@@ -35,6 +35,62 @@ export class PortalHttpError extends Error {
 }
 
 /**
+ * Портал недоступен по сети (не отвечает, рвёт соединение, DNS), и бот это уже
+ * знает: запрос не ушёл, ответ — сразу. Иначе каждая кнопка ждала бы в общей
+ * очереди по три попытки с таймаутами, пока бот «молчит» минутами.
+ */
+export class PortalUnavailableError extends Error {
+  constructor(
+    message: string,
+    /** До какого времени (мс) бот не ходит на портал. */
+    readonly until: number,
+  ) {
+    super(message);
+    this.name = "PortalUnavailableError";
+  }
+}
+
+/** Ошибка сети, а не ответ портала: fetch failed, таймаут, обрыв. */
+export function isNetworkError(err: unknown): boolean {
+  if (err instanceof PortalUnavailableError) return true;
+  if (err instanceof PortalHttpError) return false;
+  const name = (err as { name?: string } | null)?.name;
+  return err instanceof TypeError || name === "TimeoutError" || name === "AbortError" || name === "ConnectTimeoutError" || name === "SocketError";
+}
+
+/** Код причины из undici (ECONNREFUSED, ETIMEDOUT, ENOTFOUND, UND_ERR_CONNECT_TIMEOUT…), если есть. */
+export function networkCause(err: unknown): string | null {
+  let e: unknown = err;
+  for (let i = 0; i < 4 && e; i++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && code) return code;
+    const name = (e as { name?: unknown }).name;
+    if (i > 0 && typeof name === "string" && name !== "Error" && name !== "TypeError") return name;
+    e = (e as { cause?: unknown }).cause;
+  }
+  if ((err as { name?: string } | null)?.name === "TimeoutError") return "таймаут";
+  return null;
+}
+
+/**
+ * Ошибка портала человеческими словами — для админа (опрос, /health): по ней
+ * видно, лёг ли портал (сеть) или он ответил, а сломалось у нас.
+ */
+export function describePortalError(err: unknown): string {
+  if (err instanceof PortalUnavailableError) return `портал недоступен по сети, бот не ходит туда до ${new Date(err.until).toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" })} МСК (${err.message})`;
+  if (isNetworkError(err)) {
+    const cause = networkCause(err);
+    return `портал недоступен по сети${cause ? ` (${cause})` : ""}: это не ошибка бота, опрос повторится сам`;
+  }
+  if (err instanceof PortalHttpError && err.status) return `портал ответил ошибкой HTTP ${err.status}`;
+  return String(err);
+}
+
+/** Пауза после первой сетевой неудачи; каждая следующая подряд — вдвое дольше, до 10 минут. */
+const OUTAGE_BASE_MS = 60_000;
+const OUTAGE_MAX_MS = 10 * 60_000;
+
+/**
  * Small cookie-aware HTTP client: sequential, rate-limited, with retries.
  * Redirects are not followed automatically so the caller can observe 302s
  * (the portal signals login success with a redirect).
@@ -48,6 +104,12 @@ export class PortalHttp {
   private lastRequestAt = 0;
   private queue: Promise<unknown> = Promise.resolve();
   requestCount = 0;
+  /** Портал лежит по сети: до этого времени запросы не уходят (см. PortalUnavailableError). */
+  private downUntil = 0;
+  private downStreak = 0;
+  private downReason = "";
+  /** С какого времени портал не отвечает (для /health); null — отвечает. */
+  downSince: number | null = null;
 
   constructor(opts: PortalHttpOptions = {}) {
     const tls = opts.insecureTls ? { rejectUnauthorized: false } : { ca: PORTAL_CA_CERTS };
@@ -141,12 +203,43 @@ export class PortalHttp {
     return res;
   }
 
+  /** Портал сейчас считается лежащим: запросы отвечают сразу, без сети. */
+  unavailable(now = Date.now()): PortalUnavailableError | null {
+    return now < this.downUntil ? new PortalUnavailableError(this.downReason || "нет ответа", this.downUntil) : null;
+  }
+
+  private markDown(err: unknown): void {
+    const now = Date.now();
+    this.downStreak++;
+    this.downSince ??= now;
+    this.downReason = networkCause(err) ?? String(err).slice(0, 80);
+    this.downUntil = now + Math.min(OUTAGE_BASE_MS * 2 ** (this.downStreak - 1), OUTAGE_MAX_MS);
+    logger.warn({ streak: this.downStreak, pauseS: Math.round((this.downUntil - now) / 1000), cause: this.downReason }, "portal unreachable: pausing requests");
+  }
+
+  private markUp(): void {
+    if (this.downSince != null) logger.info({ downS: Math.round((Date.now() - this.downSince) / 1000) }, "portal reachable again");
+    this.downStreak = 0;
+    this.downUntil = 0;
+    this.downSince = null;
+    this.downReason = "";
+  }
+
   private request(url: string, init: { method: string; headers?: Record<string, string>; body?: string; binary?: boolean; maxBytes?: number; anonymous?: boolean }): Promise<HttpResponse> {
+    // Портал уже признан лежащим — не встаём в очередь (её держат такие же
+    // безнадёжные запросы опроса), а отвечаем сразу.
+    const down = this.unavailable();
+    if (down) return Promise.reject(down);
     const run = async (): Promise<HttpResponse> => {
+      // Пока ждали своей очереди, портал могли признать лежащим.
+      const downNow = this.unavailable();
+      if (downNow) throw downNow;
       const wait = this.lastRequestAt + this.minGapMs - Date.now();
       if (wait > 0) await sleep(wait);
+      // После паузы проверяем портал одной попыткой: лежит — пауза длиннее.
+      const attempts = this.downStreak > 0 ? 1 : 3;
       let lastError: unknown;
-      for (let attempt = 1; attempt <= 3; attempt++) {
+      for (let attempt = 1; attempt <= attempts; attempt++) {
         this.lastRequestAt = Date.now();
         this.requestCount++;
         try {
@@ -177,6 +270,7 @@ export class PortalHttp {
               return { status: res.status, body: "", bytes: undefined, contentType: res.headers.get("content-type") ?? undefined, location: res.headers.get("location") ?? undefined, url };
             }
             const buf = Buffer.from(await res.arrayBuffer());
+            this.markUp();
             return {
               status: res.status,
               body: "",
@@ -187,15 +281,18 @@ export class PortalHttp {
             };
           }
           const body = await res.text();
+          this.markUp();
           return { status: res.status, body, location: res.headers.get("location") ?? undefined, url };
         } catch (err) {
           lastError = err;
           const status = err instanceof PortalHttpError ? err.status : undefined;
           logger.warn({ err: String(err), url, attempt }, "portal request failed");
           // 403/429 look like burst limiting on the portal: back off for longer.
-          if (attempt < 3) await sleep(status === 403 || status === 429 ? 20_000 * attempt : 1000 * attempt * attempt);
+          if (attempt < attempts) await sleep(status === 403 || status === 429 ? 20_000 * attempt : 1000 * attempt * attempt);
         }
       }
+      // Все попытки упали по сети — портал лежит: следующие запросы ответят сразу.
+      if (isNetworkError(lastError)) this.markDown(lastError);
       throw lastError instanceof Error ? lastError : new PortalHttpError(String(lastError));
     };
     const next = this.queue.then(run, run);
