@@ -187,16 +187,31 @@ export interface LoadedLessons {
   failed: boolean;
   /** Портал лежит по сети (а не сломался разбор): другой текст и без «ошибки». */
   down?: boolean;
+  /** Сайт не ответил, пары — из сохранённой копии от этого времени (мс). */
+  storedAt?: number | null;
+}
+
+/** «02.12 в 14:30» — когда снята копия, по Москве. */
+export function storedStamp(at: number): string {
+  const d = new Date(at);
+  const day = d.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit" });
+  const time = d.toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" });
+  return `${day} в ${time}`;
+}
+
+/** Строка над карточкой, когда расписание из сохранённой копии. */
+export function storedNote(loaded: Pick<LoadedLessons, "storedAt">): string {
+  return loaded.storedAt != null ? `⚠️ Сайт расписания ЧувГУ не отвечает. Показываю сохранённое расписание от ${storedStamp(loaded.storedAt)}: замены после этого времени могут быть не видны.\n\n` : "";
 }
 
 /** Пары человека за [from, to]. */
 export async function profileLessons(deps: Deps, p: PersonProfile, from: LocalDate, to: LocalDate): Promise<LoadedLessons> {
   if (p.teacher && deps.teachers) {
     try {
-      const { lessons, fullName } = await deps.teachers.lessons(p.teacher, from, to);
+      const { lessons, fullName, storedAt } = await deps.teachers.lessons(p.teacher, from, to);
       // Страница называет группы каждой пары: пометка «(ВИШ)» ставится сразу.
       deps.teachers.noteFromLessons(p.teacher.id, fullName ?? p.name, lessons);
-      return { lessons, fullName, failed: false };
+      return { lessons, fullName, failed: false, storedAt };
     } catch (err) {
       const down = isNetworkError(err);
       logger.warn({ err: down ? (networkCause(err) ?? "network") : String(err), teacher: p.teacher.id }, down ? "people: portal unreachable" : "people: teacher schedule failed");
@@ -259,7 +274,8 @@ export async function personDayView(deps: Deps, p: PersonProfile, date: LocalDat
   const where = whereNowText(loaded.lessons, date, today, p.student?.subgroup ?? null, { teacher: p.role === "teacher" });
   // У преподавателя в его же расписании фамилия не нужна — это он сам.
   const day = formatDay(personGroup(p.name, refKey(p.ref)), date, loaded.lessons, deps.service.weekInfo(date), today, { now: wallClock(), teacherView: p.role === "teacher" ? "off" : viewer.teacherView, hideTitle: true });
-  return { text: clampHtml(`${head}\n\n${where}\n\n${day}`), caption: `${head}\n\n${where}`, lessons: loaded.lessons, failed: false, needsGroup: false };
+  const stale = storedNote(loaded);
+  return { text: clampHtml(`${head}\n\n${stale}${where}\n\n${day}`), caption: `${head}\n\n${stale}${where}`, lessons: loaded.lessons, failed: false, needsGroup: false };
 }
 
 /** Карточка на неделю: шапка и неделя пар. */
@@ -277,7 +293,8 @@ export async function personWeekView(deps: Deps, p: PersonProfile, anyDate: Loca
   }
   const byDate = groupByDate(loaded.lessons);
   const week = formatWeek(personGroup(p.name, refKey(p.ref)), monday, byDate, deps.service.weekInfo(monday), todayMsk(), { teacherView: p.role === "teacher" ? "off" : viewer.teacherView, hideTitle: true });
-  return { text: clampHtml(`${head}\n\n${week}`), caption: head, lessons: loaded.lessons, failed: false, needsGroup: false, monday };
+  const stale = storedNote(loaded);
+  return { text: clampHtml(`${head}\n\n${stale}${week}`), caption: `${head}${stale ? `\n\n${stale.trim()}` : ""}`, lessons: loaded.lessons, failed: false, needsGroup: false, monday };
 }
 
 /**

@@ -675,4 +675,17 @@ export const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  // Последняя удачная копия страницы преподавателя (решение 163): сайт
+  // расписания лёг — карточка показывает её с пометкой «данные от …», а не
+  // «портал не ответил». Только те, кого открывали люди или напоминания, не весь
+  // справочник: ночной обход сюда не пишет. period 11 — пересдачи (ППА).
+  `
+  CREATE TABLE teacher_pages (
+    teacher_id INTEGER NOT NULL,
+    period INTEGER NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (teacher_id, period)
+  );
+  `,
 ];

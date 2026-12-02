@@ -30,10 +30,16 @@ const DIRECTORY_TTL_MS = 24 * 60 * 60 * 1000;
 /** После неудачной загрузки справочника — пауза перед следующей попыткой. */
 const DIRECTORY_RETRY_MS = 15 * 60 * 1000;
 const PAGE_TTL_MS = 15 * 60 * 1000;
+/** Сохранённая копия страницы преподавателя годится, пока сайт лежит, не дольше месяца. */
+const STORED_PAGE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** Период пересдач (ППА) на портале — им же помечена копия в teacher_pages. */
+const PPA_PERIOD = 11;
 const MAP_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface CachedPage {
   fetchedAt: number;
+  /** Это сохранённая копия из базы: сайт не ответил. */
+  stored?: boolean;
   days: ParsedScheduleDay[];
   fullName: string | null;
   /** Карточка преподавателя: кафедра, степень и адрес фото. */
@@ -42,6 +48,7 @@ interface CachedPage {
 
 interface CachedPpa {
   fetchedAt: number;
+  stored?: boolean;
   days: ParsedScheduleDay[];
   items: PpaItem[];
 }
@@ -254,11 +261,25 @@ export class TeacherService {
     return e ? e : null;
   }
 
-  private async page(teacherId: number, period: 1 | 2 | 3 | 4): Promise<CachedPage> {
+  /**
+   * Страница преподавателя: из памяти (15 минут), с портала, а если портал не
+   * ответил — последняя удачная копия из базы (opts.store). Копию пишут и читают
+   * только показы людям и напоминания, не ночной обход справочника.
+   */
+  private async page(teacherId: number, period: 1 | 2 | 3 | 4, opts: { store?: boolean } = {}): Promise<CachedPage> {
     const key = `${teacherId}:${period}`;
     const cached = this.pages.get(key);
-    if (cached && Date.now() - cached.fetchedAt < PAGE_TTL_MS) return cached;
-    const { days, info } = await this.portal.getTeacherPage(teacherId, period);
+    if (cached && !cached.stored && Date.now() - cached.fetchedAt < PAGE_TTL_MS) return cached;
+    let got: Awaited<ReturnType<PortalClient["getTeacherPage"]>>;
+    try {
+      got = await this.portal.getTeacherPage(teacherId, period);
+    } catch (err) {
+      const copy = opts.store ? this.storedPage(teacherId, period) : null;
+      if (!copy) throw err;
+      logger.info({ teacherId, period, ageMin: Math.round((Date.now() - copy.fetchedAt) / 60_000) }, "teacher page: portal failed, using stored copy");
+      return copy;
+    }
+    const { days, info } = got;
     const now = Date.now();
     // Ночной обход справочника заводит запись на каждого преподавателя ЧувГУ,
     // а отдаём мы страницу только 15 минут. Без уборки разобранные семестровые
@@ -266,13 +287,48 @@ export class TeacherService {
     for (const [k, v] of this.pages) if (now - v.fetchedAt >= PAGE_TTL_MS) this.pages.delete(k);
     const entry: CachedPage = { fetchedAt: now, days, fullName: info?.name ?? null, info: info ?? null };
     this.pages.set(key, entry);
+    if (opts.store) this.storePage(teacherId, period, { days, fullName: entry.fullName, info: entry.info }, now);
     return entry;
   }
 
+  private storePage(teacherId: number, period: number, data: unknown, at: number): void {
+    try {
+      this.repo.saveTeacherPage(teacherId, period, at, JSON.stringify(data));
+      // Уборка раз в сутки: копии старше месяца уже не помогают.
+      const last = Number(this.repo.getMeta("teacherPages:prunedAt") ?? 0);
+      if (at - last > 24 * 60 * 60 * 1000) {
+        this.repo.pruneTeacherPages(at - STORED_PAGE_MAX_AGE_MS);
+        this.repo.setMeta("teacherPages:prunedAt", String(at));
+      }
+    } catch (err) {
+      logger.warn({ err: String(err), teacherId }, "teacher page: store failed");
+    }
+  }
+
+  private storedRow<T>(teacherId: number, period: number): { fetchedAt: number; data: T } | null {
+    const row = this.repo.teacherPage(teacherId, period);
+    if (!row || Date.now() - row.fetchedAt > STORED_PAGE_MAX_AGE_MS) return null;
+    try {
+      return { fetchedAt: row.fetchedAt, data: JSON.parse(row.data) as T };
+    } catch {
+      return null;
+    }
+  }
+
+  private storedPage(teacherId: number, period: number): CachedPage | null {
+    const row = this.storedRow<{ days: ParsedScheduleDay[]; fullName: string | null; info: CachedPage["info"] }>(teacherId, period);
+    return row ? { fetchedAt: row.fetchedAt, stored: true, days: row.data.days ?? [], fullName: row.data.fullName ?? null, info: row.data.info ?? null } : null;
+  }
+
   /** Concrete lessons of a teacher for [from, to] (semester + session of the semester). */
-  async lessons(teacher: TeacherRef, from: LocalDate, to: LocalDate): Promise<{ lessons: Occurrence[]; fullName: string | null }> {
+  async lessons(teacher: TeacherRef, from: LocalDate, to: LocalDate): Promise<{ lessons: Occurrence[]; fullName: string | null; storedAt: number | null }> {
     const out: Occurrence[] = [];
     let fullName: string | null = null;
+    // Сайт не ответил и что-то взято из сохранённой копии — время самой старой.
+    let storedAt: number | null = null;
+    const note = (p: { stored?: boolean; fetchedAt: number }): void => {
+      if (p.stored) storedAt = Math.min(storedAt ?? p.fetchedAt, p.fetchedAt);
+    };
     // Диапазон может пересекать границу семестров (конец января, начало
     // сентября): берём все семестры, которые в него попадают, как это делает
     // ScheduleService.materialize. Иначе дни «за границей» молча пропадали.
@@ -280,22 +336,24 @@ export class TeacherService {
     for (let d = from; d <= to; d = addDays(d, 1)) semesters.add(this.schedule.semesterFor(d));
     for (const semester of semesters) {
       const anchor = this.schedule.weekOneMonday(semester);
-      const sem = await this.page(teacher.id, semester);
+      const sem = await this.page(teacher.id, semester, { store: true });
+      note(sem);
       fullName ??= sem.fullName;
       if (anchor) {
         out.push(...expandDays(mergeVariants([{ name: teacher.name, days: sem.days }]), { groupKey: `teacher:${teacher.id}`, period: semester, weekOneMonday: anchor, weekCount: SEMESTER_WEEKS, from, to }));
       }
       try {
         const session = this.schedule.sessionFor(semester);
-        const ses = await this.page(teacher.id, session);
+        const ses = await this.page(teacher.id, session, { store: true });
+        note(ses);
         out.push(...expandDays(mergeVariants([{ name: teacher.name, days: ses.days }]), { groupKey: `teacher:${teacher.id}`, period: session, weekOneMonday: anchor ?? from, from, to }));
       } catch (err) {
         logger.debug({ err: String(err) }, "teacher session page unavailable");
       }
     }
-    out.push(...(await this.ppaLessons(teacher, from, to, out)));
+    out.push(...(await this.ppaLessons(teacher, from, to, out, note)));
     out.sort((a, b) => a.date.localeCompare(b.date) || (a.start ?? 0) - (b.start ?? 0) || (a.slot ?? 0) - (b.slot ?? 0));
-    return { lessons: out, fullName };
+    return { lessons: out, fullName, storedAt };
   }
 
   /**
@@ -306,14 +364,18 @@ export class TeacherService {
    * второй раз не встаёт. Страница не забралась — расписание без пересдач, а
    * не ошибка: семестр и сессия важнее.
    */
-  private async ppaLessons(teacher: TeacherRef, from: LocalDate, to: LocalDate, have: Occurrence[]): Promise<Occurrence[]> {
+  private async ppaLessons(teacher: TeacherRef, from: LocalDate, to: LocalDate, have: Occurrence[], note?: (p: CachedPpa) => void): Promise<Occurrence[]> {
     let page: CachedPpa | null;
     try {
       page = await this.ppaPage(teacher.id);
     } catch (err) {
       logger.debug({ err: (err as Error).name, teacherId: teacher.id }, "teacher ppa page unavailable");
-      return [];
+      // Сайт лёг — пересдачи из сохранённой копии, если она есть.
+      const row = this.storedRow<{ days: ParsedScheduleDay[]; items: PpaItem[] }>(teacher.id, PPA_PERIOD);
+      if (!row) return [];
+      page = { fetchedAt: row.fetchedAt, stored: true, days: row.data.days ?? [], items: row.data.items ?? [] };
     }
+    if (page && note) note(page);
     if (!page?.days.length) return [];
     const seen = new Set(have.map((o) => positionKey(o)));
     const out: Occurrence[] = [];
@@ -337,6 +399,7 @@ export class TeacherService {
     // Не страница ППА — тоже ответ на 15 минут: портал не долбим на каждом показе.
     const entry: CachedPpa = { fetchedAt: now, days: got?.days ?? [], items: got?.items ?? [] };
     this.ppaPages.set(teacherId, entry);
+    this.storePage(teacherId, PPA_PERIOD, { days: entry.days, items: entry.items }, now);
     return entry;
   }
 
@@ -362,6 +425,9 @@ export class TeacherService {
         }
       }
       const vishGroups = [...groups].filter(isVishGroupTitle);
+      // Преподаватели ВИШ — копия семестра заодно: если сайт ляжет, их карточку
+      // покажем из неё, даже если её ещё никто не открывал (решение 163).
+      if (vishGroups.length && !page.stored) this.storePage(teacherId, semester, { days: page.days, fullName: page.fullName, info: page.info }, page.fetchedAt);
       const key = teacherMapKey(teacherId, page.fullName ?? fallbackName ?? String(teacherId));
       // Тот же человек мог прийти со страницы вебинаров (ключ по имени) — там
       // уже известно, что он наш. Не теряем это, если сейчас у него пар нет.

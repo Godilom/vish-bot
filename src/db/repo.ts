@@ -2039,6 +2039,24 @@ export class Repo {
   }
 
   /** Отмеченные долги человека в группе — ключи предметов (subjectKey). */
+  // ---------- копии страниц преподавателей (решение 163) ----------
+
+  saveTeacherPage(teacherId: number, period: number, fetchedAt: number, data: string): void {
+    this.db
+      .prepare("INSERT INTO teacher_pages (teacher_id, period, fetched_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(teacher_id, period) DO UPDATE SET fetched_at = excluded.fetched_at, data = excluded.data")
+      .run(teacherId, period, fetchedAt, data);
+  }
+
+  teacherPage(teacherId: number, period: number): { fetchedAt: number; data: string } | null {
+    const r = this.db.prepare("SELECT fetched_at, data FROM teacher_pages WHERE teacher_id = ? AND period = ?").get(teacherId, period) as { fetched_at: number; data: string } | undefined;
+    return r ? { fetchedAt: r.fetched_at, data: r.data } : null;
+  }
+
+  /** Копии старше этого времени (мс) — уже не помощь, а дезинформация: удаляем. */
+  pruneTeacherPages(olderThan: number): number {
+    return Number(this.db.prepare("DELETE FROM teacher_pages WHERE fetched_at < ?").run(olderThan).changes);
+  }
+
   // ---------- старосты (решение 160) ----------
 
   starosta(groupKey: string): Starosta | null {
