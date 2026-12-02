@@ -13,7 +13,7 @@ import type { Repo, User } from "../db/repo.js";
 import type { ScheduleService } from "../schedule/service.js";
 import { esc, plural, teacherLabel } from "../schedule/format.js";
 import { occTypeLabel, type Occurrence } from "../schedule/model.js";
-import { isExamType, SESSION_HORIZON_DAYS, sessionEntries, type SessionEntry } from "../schedule/session.js";
+import { SESSION_HORIZON_DAYS, sessionCategory, sessionEntries, type SessionEntry } from "../schedule/session.js";
 import { subjectKey } from "../schedule/subjects.js";
 import { NOTIFY_HORIZON_DAYS } from "../schedule/service.js";
 import { sessionSummary } from "../bot/sessionView.js";
@@ -38,7 +38,7 @@ export function examRemindKb(): InlineKeyboard {
   return new InlineKeyboard().text("📝 Все экзамены и зачёты", "more:session").row().text("🔕 Не напоминать об экзаменах", EXAMS_OFF_CB);
 }
 
-const kindWord = (o: Occurrence): string => (isExamType(o.type) ? "экзамен" : "зачёт");
+const kindWord = (o: Occurrence): string => ({ exam: "экзамен", course: "курсовая" } as Record<string, string>)[sessionCategory(o.type) ?? ""] ?? "зачёт";
 
 function place(o: Occurrence): string {
   return o.isDistance ? "дистанционно" : o.room ? `ауд. ${esc(o.room)}` : "";
@@ -61,7 +61,8 @@ function entryLines(e: SessionEntry): string[] {
 /** Текст напоминания: «⏰ Завтра экзамен» / «⏰ Через 3 дня — зачёт и экзамен». */
 export function examReminderText(entries: SessionEntry[], daysLeft: number): string {
   const words = [...new Set(entries.map((e) => kindWord(e.item)))];
-  const what = entries.length > 1 && words.length === 1 ? (words[0] === "экзамен" ? "экзамены" : "зачёты") : words.join(" и ");
+  const many: Record<string, string> = { экзамен: "экзамены", зачёт: "зачёты", курсовая: "курсовые" };
+  const what = entries.length > 1 && words.length === 1 ? many[words[0]!]! : words.join(" и ");
   const head = daysLeft === 1 ? `⏰ <b>Завтра ${what}</b>` : `⏰ <b>Через ${daysLeft} ${plural(daysLeft, "день", "дня", "дней")} — ${what}</b>, ${weekdayShort(entries[0]!.item.date)} ${fmtDDMM(entries[0]!.item.date)}`;
   return [head, ...entries.flatMap((e) => ["", ...entryLines(e)])].join("\n");
 }
@@ -86,7 +87,7 @@ export async function tickExamReminders(sender: PpaSender, repo: Repo, service: 
     // Отмеченные долги (ППА) — тоже сдача, и только свои.
     const debts = repo.ppaDebts(user.id, group.key);
     const mine = debts.length ? [...lessons, ...service.ppaLessons(group, debts, today, horizon)] : lessons;
-    const all = sessionEntries(mine, "all", today, user.subgroup);
+    const all = sessionEntries(mine, "graded", today, user.subgroup);
     for (const days of EXAM_REMIND_DAYS) {
       const date = addDays(today, days);
       const due = all.filter((e) => e.item.date === date && !repo.reminderSent(user.id, "exam", examRef(e.item)));
@@ -181,7 +182,7 @@ export async function tickSessionDigest(sender: PpaSender, repo: Repo, service: 
   let sent = 0;
   let users: User[] | null = null;
   for (const group of service.groups()) {
-    const entries = sessionEntries(service.materialize(group, today, addDays(today, SESSION_HORIZON_DAYS)), "all", today);
+    const entries = sessionEntries(service.materialize(group, today, addDays(today, SESSION_HORIZON_DAYS)), "graded", today);
     const next = entries.map((e) => seenOf(e.item));
     const metaKey = `session:seen:${group.key}`;
     const raw = repo.getMeta(metaKey);
