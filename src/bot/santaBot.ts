@@ -13,7 +13,7 @@ import { Bot, GrammyError, HttpError } from "grammy";
 import { autoRetry } from "@grammyjs/auto-retry";
 import type { BotContext, Deps } from "./context.js";
 import { clearPending, takePending } from "./context.js";
-import { openHome, santaHandlers } from "./santa.js";
+import { openHome, santaHandlers, stopSantaInput } from "./santa.js";
 import { logger } from "../logger.js";
 
 /** Команды Санты для админа — те же, что в ВИШ боте, кроме /santa_menu (это меню ВИШ бота). */
@@ -47,6 +47,7 @@ export function createSantaBot(deps: Deps, token: string): Bot<BotContext> {
     if (ctx.msg.text.startsWith("/")) {
       const p = takePending(deps, ctx.user.id);
       if (p?.kind === "santa-name" || p?.kind === "santa-wishes") clearPending(deps, ctx.user.id);
+      stopSantaInput(deps, ctx.user.id);
     }
     await next();
   });

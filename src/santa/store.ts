@@ -19,6 +19,9 @@ export interface SantaPlayer {
   via: SantaVia;
 }
 
+/** Что бот ждёт от человека текстом. */
+export type SantaInput = "name" | "wishes";
+
 /** ВИШ бот (и МАКС через его мост) или отдельный бот «Тайный Санта». */
 export type SantaVia = "vish" | "santa";
 
@@ -84,6 +87,7 @@ export class SantaStore {
       santaId = this.santaOf(userId)?.userId ?? null;
       this.db.prepare("UPDATE santa_players SET recipient_id = NULL WHERE recipient_id = ?").run(userId);
       this.db.prepare("DELETE FROM santa_players WHERE user_id = ?").run(userId);
+      this.db.prepare("DELETE FROM santa_input WHERE user_id = ?").run(userId);
     })();
     return { santaId };
   }
@@ -98,6 +102,48 @@ export class SantaStore {
     this.db.transaction(() => {
       for (const [giver, to] of pairs) st.run(to, giver);
     })();
+  }
+
+  // ---------- что бот ждёт от человека (решение 158) ----------
+  /** Ждём ФИО или пожелания до until (переживает перезапуск бота). */
+  setAwaiting(userId: number, kind: SantaInput, ttlMs: number): void {
+    const until = new Date(Date.now() + ttlMs).toISOString();
+    this.db.prepare("INSERT INTO santa_input (user_id, kind, until) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET kind = excluded.kind, until = excluded.until, draft = NULL").run(userId, kind, until);
+  }
+
+  /** Что ждём сейчас; срок вышел — null (запись остаётся для подстраховки в поиске). */
+  awaiting(userId: number): SantaInput | null {
+    const r = this.inputRow(userId);
+    return r && r.until > new Date().toISOString() ? r.kind : null;
+  }
+
+  /** Что ждали последним, даже если срок вышел или ожидание сняли кнопкой меню. */
+  lastAsked(userId: number): SantaInput | null {
+    return this.inputRow(userId)?.kind ?? null;
+  }
+
+  /** Перестать ждать: человек ушёл в другой раздел. Что спрашивали — помним для подстраховки. */
+  stopAwaiting(userId: number): void {
+    this.db.prepare("UPDATE santa_input SET until = '' WHERE user_id = ?").run(userId);
+  }
+
+  /** Регистрация закончена — подстраховка больше не нужна. */
+  forgetInput(userId: number): void {
+    this.db.prepare("DELETE FROM santa_input WHERE user_id = ?").run(userId);
+  }
+
+  setDraft(userId: number, text: string): void {
+    this.db.prepare("UPDATE santa_input SET draft = ? WHERE user_id = ?").run(text, userId);
+  }
+
+  draft(userId: number): string | null {
+    return (this.db.prepare("SELECT draft FROM santa_input WHERE user_id = ?").get(userId) as { draft: string | null } | undefined)?.draft ?? null;
+  }
+
+  private inputRow(userId: number): { kind: SantaInput; until: string } | null {
+    const r = this.db.prepare("SELECT kind, until FROM santa_input WHERE user_id = ?").get(userId) as { kind: string; until: string } | undefined;
+    if (!r || (r.kind !== "name" && r.kind !== "wishes")) return null;
+    return { kind: r.kind, until: r.until };
   }
 
   // ---------- бюджет и место ----------

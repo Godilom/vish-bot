@@ -647,4 +647,16 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE santa_players ADD COLUMN via TEXT NOT NULL DEFAULT 'vish';
   `,
+  // Тайный Санта: что бот ждёт от человека (ФИО или пожелания) — в базе, а
+  // не только в памяти процесса: перезапуск бота между вопросом и ответом
+  // отправлял ответ в поиск (решение 158). draft — текст, который всё-таки
+  // ушёл в поиск: кнопка «🎅 Это для Санты» под результатом сохраняет его.
+  `
+  CREATE TABLE santa_input (
+    user_id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    until TEXT NOT NULL,
+    draft TEXT
+  );
+  `,
 ];

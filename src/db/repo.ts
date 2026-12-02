@@ -1137,6 +1137,7 @@ export class Repo {
         // и получит нового при дораспределении (src/santa/draw.ts).
         "UPDATE santa_players SET recipient_id = NULL WHERE recipient_id = ?",
         "DELETE FROM santa_players WHERE user_id = ?",
+        "DELETE FROM santa_input WHERE user_id = ?",
         "DELETE FROM watch_groups WHERE user_id = ?",
         // Подписки на преподавателей: иначе после /soon и нового сообщения они
         // оживали, и вечерние напоминания приходили снова.
