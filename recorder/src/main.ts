@@ -150,7 +150,10 @@ async function main(): Promise<void> {
   const cfg = loadConfig();
   mkdirSync(cfg.outDir, { recursive: true });
   const portal = new Portal({ proxyUrl: process.env.HTTPS_PROXY });
-  await portal.loginAsGuest();
+  // Сайт расписания лежит — не падаем: иначе контейнер крутится в перезапусках,
+  // а деплой красный. Цикл ниже всё равно входит заново на каждом шаге
+  // (webinarPage сам зовёт loginAsGuest) и начнёт работать, как сайт оживёт.
+  await portal.loginAsGuest().catch((err: unknown) => log.warn({ err: errName(err) }, "портал не ответил при запуске, жду его в цикле"));
   // Слоты студентов и ключ шифрования — рядом со слайдами, в data/.
   const dataDir = dirname(cfg.outDir);
   const keys = loadOrCreateKeys(`${dataDir}/keys`);
