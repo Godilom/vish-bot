@@ -129,6 +129,9 @@ describe("слова «экзамены», «зачёты», «сессия»", 
     expect(parseSessionQuery("экзамены и зачёты")).toEqual({ kind: "all", rest: "" });
     expect(parseSessionQuery("экзамены 14-24")).toEqual({ kind: "exam", rest: "14-24" });
     expect(parseSessionQuery("зачёты у ВИШ-14-24")).toEqual({ kind: "credit", rest: "виш-14-24" });
+    expect(parseSessionQuery("курсовые")).toEqual({ kind: "course", rest: "" });
+    expect(parseSessionQuery("когда консультации?")).toEqual({ kind: "consult", rest: "" });
+    expect(parseSessionQuery("курсовая по базам данных")).toBeNull();
     expect(parseSessionQuery("экзамен по матану")).toBeNull();
     expect(parseSessionQuery("зачёт по физре")).toBeNull();
     expect(parseSessionQuery("матан")).toBeNull();
@@ -137,26 +140,33 @@ describe("слова «экзамены», «зачёты», «сессия»", 
 });
 
 describe("список сессии", () => {
-  it("только впереди, по видам; консультация — под своим экзаменом; своя подгруппа", () => {
+  it("только впереди, по видам (экзамены, зачёты, курсовые, консультации); консультация под экзаменом — во вкладке экзаменов; своя подгруппа", () => {
     const all = sessionEntries(LESSONS, "all", T);
-    expect(all.map((e) => e.item.subject)).toEqual(["Физическая культура", "Теория вероятностей и математическая статистика", "Базы данных", "Математический анализ"]);
+    expect(all.map((e) => e.item.type)).toEqual(["зач", "конс", "экз", "кп", "экз"]);
+    expect(all.every((e) => e.consult === null)).toBe(true);
     expect(sessionEntries(LESSONS, "exam", T).map((e) => e.item.subject)).toEqual(["Теория вероятностей и математическая статистика", "Математический анализ"]);
-    expect(sessionEntries(LESSONS, "credit", T).map((e) => e.item.type)).toEqual(["зач", "кп"]);
-    expect(all[1]!.consult?.date).toBe(addDays(T, 3));
+    expect(sessionEntries(LESSONS, "exam", T)[0]!.consult?.date).toBe(addDays(T, 3));
+    expect(sessionEntries(LESSONS, "credit", T).map((e) => e.item.type)).toEqual(["зач"]);
+    expect(sessionEntries(LESSONS, "course", T).map((e) => e.item.type)).toEqual(["кп"]);
+    expect(sessionEntries(LESSONS, "consult", T).map((e) => e.item.type)).toEqual(["конс"]);
+    expect(sessionEntries(LESSONS, "graded", T).map((e) => e.item.type)).toEqual(["зач", "экз", "кп", "экз"]);
     expect(sessionEntries(LESSONS, "exam", T, 1).map((e) => e.item.subject)).toEqual(["Теория вероятностей и математическая статистика"]);
   });
 
   it("текст: сводка, даты с «через N дней», тип, аудитория, преподаватель, консультация", () => {
     const t = sessionText(sessionEntries(LESSONS, "all", T), { owner: "ВИШ-12-24", kind: "all", today: T });
     expect(t).toContain("Экзамены и зачёты · ВИШ-12-24");
-    expect(t).toContain("2 экзамена и 2 зачёта");
+    expect(t).toContain("2 экзамена, 1 зачёт, 1 курсовая и 1 консультация");
+    expect(t).toContain("🟣");
     expect(t).toContain("завтра");
     expect(t).toContain("через 4 дня");
     expect(t).toContain("— экзамен");
     expect(t).toContain("курсовой проект");
     expect(t).toContain("ауд. В-306");
     expect(t).toContain("Ярдухина");
-    expect(t).toContain("💬 консультация");
+    expect(t).toContain("💬");
+    expect(t).toContain("— консультация");
+    expect(sessionText(sessionEntries(LESSONS, "exam", T), { owner: "ВИШ-12-24", kind: "exam", today: T })).toContain("💬 консультация:");
     expect(sessionText([], { owner: "ВИШ-12-24", kind: "exam", today: T, emptyNote: "Портал ещё не выложил." })).toContain("Впереди экзаменов нет. Портал ещё не выложил.");
     expect(countdown(addDays(T, 21), T)).toBe("через 21 день");
   });
@@ -417,5 +427,23 @@ describe("старосты (решение 160)", () => {
     expect(sent(await runAs(text("кто староста 12-24"), false))).toContain("сначала выбери свою группу");
     await runAs(cmd("/starosta_del 12-24"), true);
     expect(deps.repo.starosta(G.key)).toBeNull();
+  });
+});
+
+describe("вкладки списка (решение 161)", () => {
+  it("пять вкладок: 3 + 2, текущая с точками", async () => {
+    const { sessionKeyboard } = await import("../src/bot/sessionView.js");
+    const rows = sessionKeyboard("course").inline_keyboard.map((r) => r.map((b) => ("callback_data" in b ? b.callback_data : "")));
+    expect(rows[0]).toEqual(["ses:all", "ses:exam", "ses:credit"]);
+    expect(rows[1]).toEqual(["ses:course", "ses:consult"]);
+    expect(sessionKeyboard("course").inline_keyboard[1]![0]!.text).toBe("• Курсовые •");
+  });
+
+  it("кнопка «Курсовые» показывает курсовые", async () => {
+    const { deps } = makeDeps();
+    const edit = (await run(deps, press("ses:course"))).find((c) => c.method === "editMessageText");
+    expect(String(edit?.payload.text)).toContain("Курсовые · ВИШ-12-24");
+    expect(String(edit?.payload.text)).toContain("Базы данных");
+    expect(String(edit?.payload.text)).not.toContain("Физическая культура");
   });
 });

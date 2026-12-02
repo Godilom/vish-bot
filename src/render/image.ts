@@ -4,6 +4,7 @@
  */
 import type { LogicalGroup } from "../schedule/groups.js";
 import { occTypeLabel, type Occurrence } from "../schedule/model.js";
+import { sessionCategory } from "../schedule/session.js";
 import type { WeekInfo } from "../schedule/service.js";
 import { filterSubgroup, isActiveLesson, markGone, posterTeacher, showMovedFrom, type MarkedLesson, type TeacherView } from "../schedule/format.js";
 import { addDays, fmtDayMonth, fmtHHMM, weekdayName, type LocalDate, type WallClock } from "../time.js";
@@ -354,8 +355,8 @@ export async function createRenderer(): Promise<Renderer | null> {
     async renderSession(input) {
       const { entries, today } = input;
       const cards = entries.map(({ item: o, consult }) => {
-        const exam = o.type.toLowerCase().startsWith("экз");
-        const accent = exam ? "#fb7185" : "#4ade80";
+        // Экзамен — красный, зачёт — зелёный, курсовая — фиолетовая, консультация — синяя.
+        const accent = { exam: "#fb7185", credit: "#4ade80", course: "#c084fc", consult: "#6ea8ff" }[sessionCategory(o.type) ?? "credit"];
         const n = Math.round((Date.parse(o.date) - Date.parse(today)) / 86_400_000);
         const when = n <= 0 ? "сегодня" : n === 1 ? "завтра" : n === 2 ? "послезавтра" : `через ${n} ${n % 10 === 1 && n % 100 !== 11 ? "день" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "дня" : "дней"}`;
         const who = input.showGroups ? (o.groups?.length ? (o.groups.length > 3 ? `${o.groups.slice(0, 3).join(", ")}…` : o.groups.join(", ")) : null) : posterTeacher(o.teacher, input.teacherView);

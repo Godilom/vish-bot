@@ -2479,6 +2479,21 @@
    }
   },
   {
+   "id": "adr-161",
+   "adr": 161,
+   "date": "2026-12-02",
+   "group": "schedule",
+   "kind": "feature",
+   "title": "Курсовые и консультации отдельно",
+   "text": "В разделе экзаменов и зачётов появились вкладки Курсовые и Консультации, а Всё показывает и их.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
+   }
+  },
+  {
    "id": "g-santa-room",
    "date": "2026-12-01",
    "group": "news",

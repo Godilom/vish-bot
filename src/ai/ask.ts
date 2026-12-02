@@ -395,7 +395,7 @@ export class AskService {
         if (!g) return `Группа «${input.group ?? ""}» не найдена. Назови её, например 14-24.`;
         remember(mentions.groupKeys, g.key, (a, b) => a === b);
         const lessons = service.materialize(g, today, addDays(today, SESSION_HORIZON_DAYS));
-        const entries = sessionEntries(lessons, "all", today, own && g.key === own.key ? subgroup : null);
+        const entries = sessionEntries(lessons, "graded", today, own && g.key === own.key ? subgroup : null);
         const hint = "\nСписком в боте — /exams или «🗂 Ещё → 📝 Экзамены и зачёты».";
         if (!entries.length) return `У ${g.title} впереди экзаменов и зачётов в расписании нет: портал ещё не выложил сессию или она прошла.${hint}`;
         return `Экзамены и зачёты ${g.title} впереди:\n${entries.map((e) => `${fmtLessons([e.item], today)}${e.consult ? `\n    консультация ${e.consult.date}${e.consult.start != null ? ` ${fmtHHMM(e.consult.start)}` : ""}${e.consult.room ? `, ауд. ${e.consult.room}` : ""}` : ""}`).join("\n")}${hint}`;

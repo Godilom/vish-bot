@@ -12,7 +12,7 @@ import type { BotContext } from "../context.js";
 import { BTN } from "../keyboards.js";
 import { groupLessons, groupRequiredText, myPpa, needGroup, posterPlan, sendPoster } from "../views.js";
 import { ownTeacherRef } from "../teacherMode.js";
-import { parseSessionQuery, SESSION_HORIZON_DAYS, SESSION_TITLES, sessionEntries, sessionKeyboard, sessionSummary, sessionText, type SessionEntry, type SessionKind } from "../sessionView.js";
+import { parseSessionQuery, SESSION_HORIZON_DAYS, SESSION_TITLES, sessionEntries, sessionKeyboard, sessionSummary, sessionText, type SessionEntry, type SessionTab as SessionKind } from "../sessionView.js";
 import { clampHtml } from "../../schedule/format.js";
 import { buildIcs, icsFileName } from "../../schedule/ics.js";
 import { findGroup, type LogicalGroup } from "../../schedule/groups.js";
@@ -158,15 +158,15 @@ sessionHandlers.callbackQuery("more:session", async (ctx) => {
 const tailGroup = (ctx: BotContext, key: string | undefined): LogicalGroup | undefined => (key ? (ctx.deps.service.group(key) ?? undefined) : undefined);
 
 // Переключатель под списком. У постера — картинка меняется на месте, у текста — правка на месте.
-sessionHandlers.callbackQuery(/^ses:(all|exam|credit)(?::(.+))?$/, async (ctx) => {
+sessionHandlers.callbackQuery(/^ses:(all|exam|credit|course|consult)(?::(.+))?$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   await showSession(ctx, ctx.match[1] as SessionKind, { edit: true, group: tailGroup(ctx, ctx.match[2]) });
 });
-sessionHandlers.callbackQuery(/^ses:img:(all|exam|credit)(?::(.+))?$/, async (ctx) => {
+sessionHandlers.callbackQuery(/^ses:img:(all|exam|credit|course|consult)(?::(.+))?$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   await showSession(ctx, ctx.match[1] as SessionKind, { forceImage: true, group: tailGroup(ctx, ctx.match[2]) });
 });
-sessionHandlers.callbackQuery(/^ses:ics:(all|exam|credit)(?::(.+))?$/, async (ctx) => {
+sessionHandlers.callbackQuery(/^ses:ics:(all|exam|credit|course|consult)(?::(.+))?$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   await sendSessionIcs(ctx, ctx.match[1] as SessionKind, tailGroup(ctx, ctx.match[2]));
 });
