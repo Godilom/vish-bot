@@ -34,6 +34,7 @@ const MAX_COMMANDS = [
   { name: "tomorrow", description: "Пары на завтра" },
   { name: "week", description: "Расписание на неделю" },
   { name: "changes", description: "Последние изменения" },
+  { name: "exams", description: "Экзамены и зачёты" },
   { name: "group", description: "Выбрать группу" },
   { name: "settings", description: "Уведомления и напоминания" },
   { name: "help", description: "Что умеет бот" },

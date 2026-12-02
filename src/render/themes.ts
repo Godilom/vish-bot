@@ -3,7 +3,7 @@
  * the others live in ./variants. A student picks one in the settings, so a
  * renderer has to be able to draw any of them.
  */
-import type { DayRenderInput, Renderer, StreamRenderInput, WeekRenderInput } from "./image.js";
+import type { DayRenderInput, Renderer, SessionRenderInput, StreamRenderInput, WeekRenderInput } from "./image.js";
 import { createRenderer as midnight } from "./image.js";
 import { logger } from "../logger.js";
 import type { Occurrence } from "../schedule/model.js";
@@ -90,5 +90,13 @@ export class MultiThemeRenderer implements Renderer {
 
   async renderStreamDay(input: StreamRenderInput): Promise<Buffer> {
     return (await this.pick(input.theme)).renderStreamDay(input);
+  }
+
+  /** Список сессии есть только у основной темы: у остальных рисуем ею. */
+  async renderSession(input: SessionRenderInput): Promise<Buffer> {
+    const own = await this.pick(input.theme);
+    const r = own.renderSession ? own : await this.pick("midnight");
+    if (!r.renderSession) throw new Error("no session renderer");
+    return r.renderSession(input);
   }
 }

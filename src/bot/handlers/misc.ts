@@ -1,5 +1,6 @@
 import { Composer, InlineKeyboard } from "grammy";
 import { isPpaQuery, showPpa } from "./ppa.js";
+import { trySessionQuery } from "./session.js";
 import type { BotContext } from "../context.js";
 import { clearPending, setPending, takePending } from "../context.js";
 import { santaRescueButton } from "../santa.js";
@@ -438,6 +439,7 @@ async function runSearch(ctx: BotContext, query: string): Promise<void> {
     return;
   }
   if (isPpaQuery(query) && needGroup(ctx)) return showPpa(ctx, false);
+  if (await trySessionQuery(ctx, query)) return;
   const hits = await localSearch(ctx, query);
   // Нашёлся ровно один человек и больше ничего — сразу его карточка, та же, что
   // из кнопок «Преподаватели» и «Где студент»: кто это, где сейчас, день.
@@ -489,6 +491,8 @@ export async function freeTextSearch(ctx: BotContext, text: string): Promise<voi
   const q = text.trim().slice(0, 200);
   // «пересдачи», «ппа», «долги» — сразу экран ППА своей группы, а не поиск по предметам.
   if (isPpaQuery(q) && needGroup(ctx)) return showPpa(ctx, false);
+  // «экзамены», «зачёты», «сессия» — сразу список (решение 159), а не «Не нашёл».
+  if (await trySessionQuery(ctx, q)) return;
   const hits = await localSearch(ctx, q, { freeText: true });
   ctx.deps.repo.bumpCounter(todayMsk(), hits.parts.length ? "text:found" : "text:miss", platformOf(ctx.chat?.id));
   const person = hits.onlyPeople ? clearHit(hits.people) : null;

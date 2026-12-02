@@ -10,7 +10,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import type { DayRenderInput, Renderer, StreamRenderInput, WeekRenderInput } from "./image.js";
+import type { DayRenderInput, Renderer, SessionRenderInput, StreamRenderInput, WeekRenderInput } from "./image.js";
 import { MultiThemeRenderer } from "./themes.js";
 import type { RenderRequest, RenderResponse, WeekWireInput } from "./worker.js";
 import { logger } from "../logger.js";
@@ -141,6 +141,10 @@ class RenderPool implements Renderer {
 
   renderStreamDay(input: StreamRenderInput): Promise<Buffer> {
     return this.run("stream", input);
+  }
+
+  renderSession(input: SessionRenderInput): Promise<Buffer> {
+    return this.run("session", input);
   }
 
   stop(): void {

@@ -21,6 +21,7 @@ import { meetingVerdict } from "../chat/meeting.js";
 import { REFUSAL_PHRASE } from "../chat/social.js";
 import { subjectKey } from "../schedule/subjects.js";
 import type { PpaItem } from "../portal/ppa.js";
+import { SESSION_HORIZON_DAYS, sessionEntries } from "../schedule/session.js";
 
 export interface AskOptions {
   model: string;
@@ -90,6 +91,7 @@ const SYSTEM = `Ты — помощник по расписанию Высшей
 - В расписании групп портал НЕ указывает преподавателя. Преподаватели известны по онлайн-парам (страница вебинаров) и, если у бота есть учётка портала, по справочнику преподавателей. Отвечая про человека, опирайся только на то, что вернул find_teacher, и честно говори, если данных нет. Не угадывай.
 - Расписание своей группы на две недели уже дано в сообщении; для других дат и групп используй инструменты. Не выдумывай пары и людей.
 - Пересдачи (ППА) портал выкладывает, и бот их знает: «пересдача», «ППА», «долги», «хвосты», «когда пересдавать», в том числе с опечатками («передсача»), — вызови get_ppa и ответь по нему. Никогда не говори, что портал пересдачи не выкладывает или что их назначает только деканат, если get_ppa их вернул. Отметить свои долги, чтобы пересдачи встали в расписание и напоминания, — /ppa или «🗂 Ещё → 📋 Пересдачи (ППА)».
+- Экзамены, зачёты, сессия («когда экзамен по матану», «сколько зачётов», «что сдавать») — вызови get_exams: он видит всю сессию, до конца января и дальше. Не говори, что экзамена нет, пока get_exams его не проверил.
 - Отвечай кратко, по-русски, на «ты». Формат Telegram HTML: только теги <b>, <i>, <code>. Без Markdown, без списков через «*».
 - Про сам бот отвечай инструментом bot_help: там точный список кнопок и возможностей. Не выдумывай кнопок, которых там нет.
 - Если группа пользователя не выбрана, скажи, что её нужно выбрать командой /group (или «🗂 Ещё → ⚙️ Настройки → 👥 Группа»), и всё равно ответь тем, что можешь.
@@ -379,6 +381,26 @@ export class AskService {
       },
     });
 
+    // Экзамены и зачёты впереди — вся сессия разом: get_schedule берёт не
+    // больше 28 дней, find_subject — 8 недель, а зимняя сессия идёт до конца января.
+    const getExams = betaZodTool({
+      name: "get_exams",
+      description: "Экзамены, зачёты (в том числе с оценкой) и курсовые группы ВИШ впереди — вся сессия, с консультациями перед экзаменами. По умолчанию своя группа.",
+      inputSchema: z.object({
+        group: z.string().optional().describe("Группа, например 14-24; по умолчанию своя"),
+      }),
+      run: async (input) => {
+        const g = resolve(input.group ?? "");
+        if (!g) return `Группа «${input.group ?? ""}» не найдена. Назови её, например 14-24.`;
+        remember(mentions.groupKeys, g.key, (a, b) => a === b);
+        const lessons = service.materialize(g, today, addDays(today, SESSION_HORIZON_DAYS));
+        const entries = sessionEntries(lessons, "all", today, own && g.key === own.key ? subgroup : null);
+        const hint = "\nСписком в боте — /exams или «🗂 Ещё → 📝 Экзамены и зачёты».";
+        if (!entries.length) return `У ${g.title} впереди экзаменов и зачётов в расписании нет: портал ещё не выложил сессию или она прошла.${hint}`;
+        return `Экзамены и зачёты ${g.title} впереди:\n${entries.map((e) => `${fmtLessons([e.item], today)}${e.consult ? `\n    консультация ${e.consult.date}${e.consult.start != null ? ` ${fmtHHMM(e.consult.start)}` : ""}${e.consult.room ? `, ауд. ${e.consult.room}` : ""}` : ""}`).join("\n")}${hint}`;
+      },
+    });
+
     const botHelpTool = betaZodTool({
       name: "bot_help",
       description: "Что умеет бот и какие у него кнопки и команды. Используй для любых вопросов о боте и о том, как им пользоваться.",
@@ -412,10 +434,10 @@ export class AskService {
     // В общем чате про конкретных людей не говорим вовсе: «где сейчас Беляев»
     // в группе на сорок человек — это уже не расписание, а слежка на публике.
     return students && mode === "private"
-      ? [getSchedule, groupsDay, findSubject, getPpa, listGroups, findTeacher, findStudent, botHelpTool]
+      ? [getSchedule, groupsDay, findSubject, getPpa, getExams, listGroups, findTeacher, findStudent, botHelpTool]
       : mode === "group"
-        ? [getSchedule, groupsDay, findSubject, getPpa, listGroups, findTeacher, botHelpTool, meetingSlot]
-        : [getSchedule, groupsDay, findSubject, getPpa, listGroups, findTeacher, botHelpTool];
+        ? [getSchedule, groupsDay, findSubject, getPpa, getExams, listGroups, findTeacher, botHelpTool, meetingSlot]
+        : [getSchedule, groupsDay, findSubject, getPpa, getExams, listGroups, findTeacher, botHelpTool];
   }
 
   /**
