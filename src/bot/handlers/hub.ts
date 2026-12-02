@@ -16,6 +16,7 @@ import type { BotContext } from "../context.js";
 import { clearPending, setPending, takePending } from "../context.js";
 import { BTN, btnLabels, FIND_BTN, isMenuText, MORE_BTN } from "../keyboards.js";
 import { needGroup } from "../views.js";
+import { ownTeacherRef } from "../teacherMode.js";
 import { esc, plural } from "../../schedule/format.js";
 import { logger } from "../../logger.js";
 import { promptPeople } from "../people.js";
@@ -74,8 +75,15 @@ hubHandlers.callbackQuery(/^hub:(groups|stream|teachers|ask|poisk)$/, async (ctx
 function morePanel(ctx: BotContext): { text: string; kb: InlineKeyboard } {
   const kb = new InlineKeyboard().text(MORE_BTN.changes, "more:changes").row();
   // Пересдачи — только пока у группы они впереди: остальное время кнопка лишняя.
+  // Рядом — «Экзамены и зачёты» (решение 159): видна всегда, у кого есть группа
+  // или режим преподавателя; пустой список сам скажет, что сессию ещё не выложили.
   const group = needGroup(ctx);
-  if (group && ctx.deps.service.ppaUpcoming(group).length) kb.text(MORE_BTN.ppa, "more:ppa").row();
+  const ppa = !!group && ctx.deps.service.ppaUpcoming(group).length > 0;
+  const session = !!group || !!ownTeacherRef(ctx.user);
+  if (ppa) kb.text(MORE_BTN.ppa, "more:ppa");
+  if (session) kb.text(MORE_BTN.session, "more:session");
+  // Пустой ряд Telegram не принимает: ряд закрываем, только если в нём что-то есть.
+  if (ppa || session) kb.row();
   kb.text(MORE_BTN.calendar, "more:calendar")
     .row()
     .text(MORE_BTN.settings, "more:settings")

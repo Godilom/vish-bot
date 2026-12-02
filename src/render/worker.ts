@@ -9,13 +9,13 @@
  * the heavy rasterisation off the bot's event loop.
  */
 import { MultiThemeRenderer } from "./themes.js";
-import type { DayRenderInput, StreamRenderInput, WeekRenderInput } from "./image.js";
+import type { DayRenderInput, SessionRenderInput, StreamRenderInput, WeekRenderInput } from "./image.js";
 import type { Occurrence } from "../schedule/model.js";
 import type { LocalDate } from "../time.js";
 
 export interface RenderRequest {
   id: number;
-  kind: "day" | "week" | "stream";
+  kind: "day" | "week" | "stream" | "session";
   /** Week input carries a Map, which does not survive IPC; it travels as pairs. */
   input: unknown;
 }
@@ -52,6 +52,7 @@ async function main(): Promise<void> {
         let png: Buffer;
         if (msg.kind === "day") png = await renderer.renderDay(msg.input as DayRenderInput);
         else if (msg.kind === "stream") png = await renderer.renderStreamDay(msg.input as StreamRenderInput);
+        else if (msg.kind === "session") png = await renderer.renderSession(msg.input as SessionRenderInput);
         else {
           const wire = msg.input as WeekWireInput;
           png = await renderer.renderWeek({ ...wire, byDate: new Map(wire.byDate) });

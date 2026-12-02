@@ -72,10 +72,28 @@ export interface StreamRenderInput {
   now?: WallClock;
 }
 
+/** Постер «Экзамены и зачёты»: список по датам на месяц‑полтора вперёд. */
+export interface SessionRenderInput {
+  theme?: string;
+  teacherView?: TeacherView;
+  /** «Экзамены и зачёты», «Экзамены», «Зачёты». */
+  title: string;
+  /** Чьё расписание — в плашке справа: «ВИШ-12-24» или фамилия преподавателя. */
+  owner: string;
+  /** Строка под заголовком: «3 экзамена и 4 зачёта». */
+  subtitle: string;
+  entries: Array<{ item: Occurrence; consult: Occurrence | null }>;
+  today: LocalDate;
+  /** У преподавателя в строке — группы, а не фамилия. */
+  showGroups?: boolean;
+}
+
 export interface Renderer {
   renderDay(input: DayRenderInput): Promise<Buffer>;
   renderWeek(input: WeekRenderInput): Promise<Buffer>;
   renderStreamDay(input: StreamRenderInput): Promise<Buffer>;
+  /** Есть только у основной темы; остальные рисуют этот постер ею (MultiThemeRenderer). */
+  renderSession?(input: SessionRenderInput): Promise<Buffer>;
 }
 
 const THEME = {
@@ -329,6 +347,52 @@ export async function createRenderer(): Promise<Renderer | null> {
         header(weekdayName(date), subtitleFor(date, weekInfo, today), pseudo, accent, weekInfo),
         h("div", { display: "flex", flexDirection: "column", width: "100%", marginTop: 30 }, ...body),
         footer(rows.some((r) => r.mine) ? "выделена твоя группа" : "", `tt.chuvsu.ru  ·  ${now ? fmtHHMM(now.minutes) : ""}`),
+      ]);
+      return toPng(tree);
+    },
+
+    async renderSession(input) {
+      const { entries, today } = input;
+      const cards = entries.map(({ item: o, consult }) => {
+        const exam = o.type.toLowerCase().startsWith("экз");
+        const accent = exam ? "#fb7185" : "#4ade80";
+        const n = Math.round((Date.parse(o.date) - Date.parse(today)) / 86_400_000);
+        const when = n <= 0 ? "сегодня" : n === 1 ? "завтра" : n === 2 ? "послезавтра" : `через ${n} ${n % 10 === 1 && n % 100 !== 11 ? "день" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "дня" : "дней"}`;
+        const who = input.showGroups ? (o.groups?.length ? (o.groups.length > 3 ? `${o.groups.slice(0, 3).join(", ")}…` : o.groups.join(", ")) : null) : posterTeacher(o.teacher, input.teacherView);
+        const meta = [o.start != null ? `${fmtHHMM(o.start)}${o.end != null ? `–${fmtHHMM(o.end)}` : ""}` : "", o.isDistance ? "дистанционно" : o.room ? `ауд. ${o.room}` : "", o.subgroup ? `${o.subgroup} подгр.` : ""].filter(Boolean).join("  ·  ");
+        return h(
+          "div",
+          { display: "flex", flexDirection: "row", width: "100%", marginTop: 18, backgroundColor: n <= 3 ? THEME.card2 : THEME.card, borderRadius: 24, padding: "20px 26px", border: `2px solid ${n <= 3 ? accent + "88" : THEME.card}` },
+          h(
+            "div",
+            { display: "flex", flexDirection: "column", width: 170, flexShrink: 0 },
+            text(weekdayName(o.date), { fontSize: 22, fontWeight: 600, color: THEME.muted }),
+            text(fmtDayMonth(o.date), { fontSize: 32, fontWeight: 800, color: THEME.fg, marginTop: 4, lineHeight: 1.05 }),
+            text(when, { fontSize: 21, fontWeight: 600, color: accent, marginTop: 8 }),
+          ),
+          h("div", { display: "flex", width: 8, borderRadius: 8, backgroundColor: accent, marginRight: 24, alignSelf: "stretch" }),
+          h(
+            "div",
+            { display: "flex", flexDirection: "column", flex: 1 },
+            text(occTypeLabel(o).toUpperCase(), { fontSize: 20, fontWeight: 800, color: accent, letterSpacing: 1 }),
+            text(o.subject, { fontSize: 31, fontWeight: 700, color: THEME.fg, lineHeight: 1.2, marginTop: 4 }),
+            h(
+              "div",
+              { display: "flex", flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", marginTop: 8 },
+              text(meta, { fontSize: 23, fontWeight: 500, color: THEME.muted, marginRight: 12 }),
+              who ? text(`·\u00a0${who}`, { fontSize: 23, fontWeight: input.showGroups || input.teacherView === "plain" ? 500 : 700, color: input.showGroups || input.teacherView === "plain" ? THEME.muted : THEME.fg }) : null,
+            ),
+            consult
+              ? text(`консультация: ${weekdayName(consult.date).toLowerCase()}, ${fmtDayMonth(consult.date)}${consult.start != null ? `, ${fmtHHMM(consult.start)}` : ""}${consult.isDistance ? ", дистанционно" : consult.room ? `, ауд. ${consult.room}` : ""}`, { fontSize: 21, fontWeight: 500, color: THEME.dim, marginTop: 8 })
+              : null,
+          ),
+        );
+      });
+      const owner = { key: "session", title: input.owner, prefix: "", number: 0, intake: 0, course: 0, portalIds: [], portalNames: [] } satisfies LogicalGroup;
+      const tree = page([
+        header(input.title, input.subtitle, owner, THEME.accent),
+        h("div", { display: "flex", flexDirection: "column", width: "100%", marginTop: 16 }, ...(cards.length ? cards : [text("впереди ничего нет", { fontSize: 26, color: THEME.dim, marginTop: 24 })])),
+        footer("", "tt.chuvsu.ru"),
       ]);
       return toPng(tree);
     },

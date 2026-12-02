@@ -42,8 +42,9 @@ const minutes = (h: string, m: string): number => Number(h) * 60 + Number(m);
 /** Все пересдачи со страницы ППА группы, по дате и времени. */
 export function parsePpaPage(html: string): PpaItem[] {
   const out: PpaItem[] = [];
-  // Ячейка дня: id="td20261015g8824", внутри — таблица, строка на пересдачу.
-  const cellRe = /<td id="td(\d{4})(\d{2})(\d{2})g\d+"[^>]*>([\s\S]*?)<\/div>\s*<\/td>/g;
+  // Ячейка дня: id="td20261015g8824" (у группы), внутри — таблица, строка на
+  // пересдачу. У преподавателя хвост id другой — буквы и номер не проверяем.
+  const cellRe = /<td id="td(\d{4})(\d{2})(\d{2})[a-z]+\d*"[^>]*>([\s\S]*?)<\/div>\s*<\/td>/g;
   for (const cell of html.matchAll(cellRe)) {
     const date = `${cell[1]}-${cell[2]}-${cell[3]}` as LocalDate;
     for (const row of cell[4]!.matchAll(/<tr>\s*<td[^>]*>([\s\S]*?)<\/td>\s*<\/tr>/g)) {

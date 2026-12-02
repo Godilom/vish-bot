@@ -39,6 +39,8 @@ export const BTN = {
   teacherGroups: "👥 Группы",
   whereTeacher: "👨‍🏫 Где препод",
   ppa: "📋 Пересдачи",
+  /** Экзамены и зачёты впереди (решение 159); в «🗂 Ещё» — рядом с пересдачами. */
+  session: "📝 Экзамены и зачёты",
   askAi: "💬 Спросить ИИ",
   help: "❓ Как пользоваться",
   // stream mode
@@ -97,6 +99,7 @@ export const FIND_BTN = {
 export const MORE_BTN = {
   changes: "🔔 Изменения и объявления",
   ppa: "📋 Пересдачи (ППА)",
+  session: "📝 Экзамены и зачёты",
   calendar: "📆 Календарь телефона",
   settings: "⚙️ Настройки",
   help: "❓ Как пользоваться",
@@ -143,7 +146,7 @@ export const INPUT_HINT = "14-24, Иванова, матан, 15.10";
  * 🧩 Кнопки внизу). Порядок списка — порядок в меню: свои кнопки встают
  * между «Найти» и «Ещё», а набор по умолчанию даёт ровно меню 2 × 3.
  */
-export const MENU_CHOICES = ["today", "tomorrow", "week", "find", "changes", "ppa", "calendar", "groups", "teachers", "poisk", "stream", "ask", "settings", "help", "more", "complaint", "santa"] as const;
+export const MENU_CHOICES = ["today", "tomorrow", "week", "find", "changes", "ppa", "session", "calendar", "groups", "teachers", "poisk", "stream", "ask", "settings", "help", "more", "complaint", "santa"] as const;
 export type MenuButton = (typeof MENU_CHOICES)[number];
 /**
  * Меню по умолчанию: вторая строка «Найти с ИИ · Ещё · Поддержка» (как до
@@ -476,6 +479,7 @@ export const SETTINGS_SECTION_OF: Record<string, SettingsSection> = {
   each: "remind",
   distance: "remind",
   evening: "remind",
+  exams: "remind",
   quiet: "remind",
   format: "look",
   theme: "look",
@@ -525,6 +529,8 @@ export function settingsKeyboard(user: User, group: LogicalGroup | null, opts: S
       kb.text(`⏱ Перед каждой парой: ${minutesLabel(user.remindEachMin)}`, "s:each").row();
       kb.text(`💻 Дистант, ссылка на вебинар: ${minutesLabel(user.remindDistanceMin)}`, "s:distance").row();
       kb.text(`🌙 Вечером на завтра: ${user.eveningAt ?? "выкл"}`, "s:evening").row();
+      // Накануне и за 3 дня до сдачи и весть о расписании сессии (решение 159).
+      kb.text(`📝 Об экзаменах и зачётах: ${onoff(user.notifyExams)}`, "s:exams").row();
       kb.text(`🤫 Тихие часы: ${user.quietFrom ? `${user.quietFrom}–${user.quietTo}` : "выкл"}`, "s:quiet").row();
       return back();
     case "look":
@@ -584,6 +590,7 @@ export const SETTINGS_CLICK_LABELS: Record<string, string> = {
   each: "Перед каждой парой",
   distance: "Дистант",
   evening: "Вечером на завтра",
+  exams: "Об экзаменах и зачётах",
   quiet: "Тихие часы",
   format: "Формат",
   theme: "Оформление картинок",

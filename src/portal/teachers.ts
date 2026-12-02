@@ -9,7 +9,9 @@ import type { ScheduleService } from "../schedule/service.js";
 import { mergeVariants } from "../schedule/merge.js";
 import { expandDays } from "../schedule/expand.js";
 import { SEMESTER_WEEKS } from "../schedule/service.js";
-import type { Occurrence } from "../schedule/model.js";
+import { positionKey, type Occurrence } from "../schedule/model.js";
+import { subjectKey } from "../schedule/subjects.js";
+import type { PpaItem } from "./ppa.js";
 import { addDays, todayMsk, type LocalDate } from "../time.js";
 import { logger } from "../logger.js";
 import type { ParsedScheduleDay } from "chuvsu-js/parsers";
@@ -35,6 +37,12 @@ interface CachedPage {
   fullName: string | null;
   /** Карточка преподавателя: кафедра, степень и адрес фото. */
   info: { name: string; degree?: string; department?: string; photoUrl?: string } | null;
+}
+
+interface CachedPpa {
+  fetchedAt: number;
+  days: ParsedScheduleDay[];
+  items: PpaItem[];
 }
 
 /** Normalised words of a query, used for the portal's own search box. */
@@ -80,6 +88,7 @@ export function isVishGroupTitle(title: string): boolean {
 
 export class TeacherService {
   private readonly pages = new Map<string, CachedPage>();
+  private readonly ppaPages = new Map<number, CachedPpa>();
   private directoryPromise: Promise<TeacherRef[]> | null = null;
   private mapCache: { at: number; rows: TeacherMapRow[] } | null = null;
 
@@ -283,8 +292,51 @@ export class TeacherService {
         logger.debug({ err: String(err) }, "teacher session page unavailable");
       }
     }
+    out.push(...(await this.ppaLessons(teacher, from, to, out)));
     out.sort((a, b) => a.date.localeCompare(b.date) || (a.start ?? 0) - (b.start ?? 0) || (a.slot ?? 0) - (b.slot ?? 0));
     return { lessons: out, fullName };
+  }
+
+  /**
+   * Пересдачи (ППА) преподавателя за [from, to]. Это отдельный период портала,
+   * и раньше бот его у преподавателя не брал: экзамены‑пересдачи (например,
+   * «ЭКЗ» у потока в ноябре) в его расписании были не видны. Пометка ppa даёт
+   * подпись «экзамен · 2 ППА». Пара, которая уже есть в семестре или сессии,
+   * второй раз не встаёт. Страница не забралась — расписание без пересдач, а
+   * не ошибка: семестр и сессия важнее.
+   */
+  private async ppaLessons(teacher: TeacherRef, from: LocalDate, to: LocalDate, have: Occurrence[]): Promise<Occurrence[]> {
+    let page: CachedPpa | null;
+    try {
+      page = await this.ppaPage(teacher.id);
+    } catch (err) {
+      logger.debug({ err: (err as Error).name, teacherId: teacher.id }, "teacher ppa page unavailable");
+      return [];
+    }
+    if (!page?.days.length) return [];
+    const seen = new Set(have.map((o) => positionKey(o)));
+    const out: Occurrence[] = [];
+    for (const o of expandDays(mergeVariants([{ name: teacher.name, days: page.days }]), { groupKey: `teacher:${teacher.id}`, period: this.schedule.sessionFor(this.schedule.semesterFor(from)), weekOneMonday: from, from, to })) {
+      if (seen.has(positionKey(o))) continue;
+      seen.add(positionKey(o));
+      o.period = this.schedule.sessionFor(this.schedule.semesterFor(o.date));
+      const item = page.items.find((i) => i.date === o.date && i.start === o.start && subjectKey(i.subject) === subjectKey(o.subject));
+      o.ppa = item?.attempt ?? 0;
+      out.push(o);
+    }
+    return out;
+  }
+
+  private async ppaPage(teacherId: number): Promise<CachedPpa | null> {
+    const cached = this.ppaPages.get(teacherId);
+    if (cached && Date.now() - cached.fetchedAt < PAGE_TTL_MS) return cached;
+    const now = Date.now();
+    for (const [k, v] of this.ppaPages) if (now - v.fetchedAt >= PAGE_TTL_MS) this.ppaPages.delete(k);
+    const got = await this.portal.getTeacherPpaPage(teacherId);
+    // Не страница ППА — тоже ответ на 15 минут: портал не долбим на каждом показе.
+    const entry: CachedPpa = { fetchedAt: now, days: got?.days ?? [], items: got?.items ?? [] };
+    this.ppaPages.set(teacherId, entry);
+    return entry;
   }
 
   // ---- карта «кто из преподавателей ведёт у ВИШ» ----

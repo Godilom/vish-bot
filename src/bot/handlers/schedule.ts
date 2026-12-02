@@ -1,3 +1,4 @@
+import { starostaLine } from "./starosta.js";
 import { Composer, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
 import type { BotContext } from "../context.js";
 import { BTN, btnLabels, FIND_BTN, formatPicker, groupPicker, menuFor, menuHint, onboardingKeyboard, panelRef } from "../keyboards.js";
@@ -258,8 +259,10 @@ scheduleHandlers.hears(/^\s*(оз\s*)?(виш)?[\s-]*\d{1,2}[\s-]+\d{2}\s*(\(.*\
   const groups = findGroup(ctx.deps.service.groups(), ctx.match[0]);
   if (groups.length === 1) {
     const g = groups[0]!;
-    await ctx.reply(`Показать расписание <b>${esc(g.title)}</b> или сделать её твоей группой?`, {
+    // Староста группы — строкой под вопросом (решение 160), если известен.
+    await ctx.reply(`Показать расписание <b>${esc(g.title)}</b> или сделать её твоей группой?${starostaLine(ctx, g)}`, {
       parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
       reply_markup: new InlineKeyboard().text("📅 Показать сегодня", `pk:${g.key}`).text("✅ Моя группа", `g:${g.key}`),
     });
   } else if (groups.length > 1) {

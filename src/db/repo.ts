@@ -97,6 +97,14 @@ function rowToItem(r: NewsItemRow): NewsItem {
   return { id: r.id, sourceId: r.source_id, externalId: r.external_id, url: r.url, publishedAt: r.published_at, text: r.text, photoUrl: r.photo_url, topic: r.topic, title: r.title, sentCount: r.sent_count };
 }
 
+/** Староста группы (решение 160): ФИО, ник в Телеграмме, имя или ник в МАКС. */
+export interface Starosta {
+  groupKey: string;
+  fio: string;
+  tg: string | null;
+  max: string | null;
+}
+
 /** Как показывать нижнее меню бота (см. keyboards.ts, menuFor). */
 export type MenuMode = "collapsible" | "once" | "hidden";
 
@@ -111,6 +119,8 @@ export interface User {
   notifySession: boolean;
   /** Присылать ли PDF со слайдами записанных вебинаров. */
   wantSlides: boolean;
+  /** Напоминания об экзаменах и зачётах и весть о расписании сессии (решение 159); по умолчанию вкл. */
+  notifyExams: boolean;
   /** «Усиленная анонимность»: не связывать этот аккаунт с человеком из файла старост. */
   anon: boolean;
   /** Показывать ли преподавателя в расписании и выделять ли его. */
@@ -159,6 +169,7 @@ interface UserRow {
   notify_changes: number;
   notify_session: number;
   want_slides: number | null;
+  notify_exams?: number | null;
   anon: number | null;
   teacher_view: string | null;
   teacher_mode: number | null;
@@ -276,6 +287,7 @@ function rowToUser(r: UserRow): User {
     notifyChanges: r.notify_changes === 1,
     notifySession: r.notify_session === 1,
     wantSlides: r.want_slides === 1,
+    notifyExams: r.notify_exams !== 0,
     anon: r.anon === 1,
     teacherView: (r.teacher_view as TeacherView) ?? "bold",
     teacherMode: r.teacher_mode === 1,
@@ -676,6 +688,7 @@ export class Repo {
     if (patch.quietTo !== undefined) map.quiet_to = patch.quietTo;
     if (patch.topics !== undefined) map.topics = JSON.stringify(patch.topics);
     if (patch.wantSlides !== undefined) map.want_slides = patch.wantSlides ? 1 : 0;
+    if (patch.notifyExams !== undefined) map.notify_exams = patch.notifyExams ? 1 : 0;
     if (patch.anon !== undefined) map.anon = patch.anon ? 1 : 0;
     if (patch.teacherView !== undefined) map.teacher_view = patch.teacherView;
     if (patch.teacherMode !== undefined) map.teacher_mode = patch.teacherMode ? 1 : 0;
@@ -2026,6 +2039,27 @@ export class Repo {
   }
 
   /** Отмеченные долги человека в группе — ключи предметов (subjectKey). */
+  // ---------- старосты (решение 160) ----------
+
+  starosta(groupKey: string): Starosta | null {
+    const r = this.db.prepare("SELECT group_key, fio, tg, max FROM starosty WHERE group_key = ?").get(groupKey) as { group_key: string; fio: string; tg: string | null; max: string | null } | undefined;
+    return r ? { groupKey: r.group_key, fio: r.fio, tg: r.tg, max: r.max } : null;
+  }
+
+  starosty(): Starosta[] {
+    return (this.db.prepare("SELECT group_key, fio, tg, max FROM starosty ORDER BY group_key").all() as Array<{ group_key: string; fio: string; tg: string | null; max: string | null }>).map((r) => ({ groupKey: r.group_key, fio: r.fio, tg: r.tg, max: r.max }));
+  }
+
+  setStarosta(s: Starosta): void {
+    this.db
+      .prepare("INSERT INTO starosty (group_key, fio, tg, max, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(group_key) DO UPDATE SET fio = excluded.fio, tg = excluded.tg, max = excluded.max, updated_at = excluded.updated_at")
+      .run(s.groupKey, s.fio, s.tg, s.max, nowIso());
+  }
+
+  deleteStarosta(groupKey: string): boolean {
+    return this.db.prepare("DELETE FROM starosty WHERE group_key = ?").run(groupKey).changes > 0;
+  }
+
   ppaDebts(userId: number, groupKey: string): string[] {
     return (this.db.prepare("SELECT subject_key FROM ppa_debts WHERE user_id = ? AND group_key = ?").all(userId, groupKey) as Array<{ subject_key: string }>).map((r) => r.subject_key);
   }

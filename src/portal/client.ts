@@ -308,6 +308,18 @@ export class PortalClient {
     return { items: parsePpaPage(html), htmlHash: sha1(html) };
   }
 
+  /**
+   * Пересдачи (ППА) преподавателя — тот же период 11 на его странице. Разбор
+   * общий (у пересдач строки с датами, как у сессии), номер попытки — своим
+   * разбором. Портал вернул не страницу ППА (главную, семестр) — null: иначе
+   * семестровые пары преподавателя встали бы в его расписание пересдачами.
+   */
+  async getTeacherPpaPage(teacherId: number): Promise<{ days: ParsedScheduleDay[]; items: PpaItem[] } | null> {
+    const html = await this.authPost(`${PORTAL_BASE}/index/techtt/tech/${teacherId}`, { htype: "11" });
+    if (!isPpaPage(html)) return null;
+    return { days: parseTeacherSchedule(html).filter((d) => !!d.date), items: parsePpaPage(html) };
+  }
+
   async getGroupPage(groupId: number, period: Period): Promise<GroupPage> {
     const html = await this.authPost(`${PORTAL_BASE}/index/grouptt/gr/${groupId}`, { htype: String(period) });
     const days = parseGroupSchedule(html);

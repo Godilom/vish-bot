@@ -111,10 +111,17 @@ function eventLines(o: Occurrence, opts: IcsOptions, stamp: string, sequence: nu
   lines.push(`STATUS:${cancelled ? "CANCELLED" : "CONFIRMED"}`);
   // Прошедшим парам (ленты держат полгода прошлого) напоминание ни к чему.
   if (!cancelled && opts.alarmMinutes != null && opts.alarmMinutes > 0 && endMs > nowMs) {
-    lines.push("BEGIN:VALARM", "ACTION:DISPLAY", `TRIGGER:-PT${opts.alarmMinutes}M`, `DESCRIPTION:${escapeText(`Через ${opts.alarmMinutes} мин: ${summary}`)}`, "END:VALARM");
+    lines.push("BEGIN:VALARM", "ACTION:DISPLAY", `TRIGGER:-PT${opts.alarmMinutes}M`, `DESCRIPTION:${escapeText(`${alarmLead(opts.alarmMinutes)}: ${summary}`)}`, "END:VALARM");
   }
   lines.push("END:VEVENT");
   return lines;
+}
+
+/** «Через 15 мин», а за сутки (файл экзаменов) — «Завтра». */
+function alarmLead(min: number): string {
+  if (min === 24 * 60) return "Завтра";
+  if (min >= 60 && min % 60 === 0) return `Через ${min / 60} ч`;
+  return `Через ${min} мин`;
 }
 
 export function buildIcs(opts: IcsOptions): string {
