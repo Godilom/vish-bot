@@ -4,6 +4,7 @@
  * subject by a colloquial name, list groups and look up teachers; it must
  * refuse off-topic asks.
  */
+import { storedStamp } from "../people/profile.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -318,7 +319,8 @@ export class AskService {
         }
         const t = found[0]!;
         try {
-          const { lessons, fullName } = await teachers.lessons(t, today, addDays(today, 14));
+          const { lessons, fullName, storedAt } = await teachers.lessons(t, today, addDays(today, 14));
+          if (storedAt != null) out.push(`Сайт расписания ЧувГУ сейчас не отвечает: ниже сохранённая копия от ${storedStamp(storedAt)}, скажи об этом.`);
           // Страница называет группы каждой пары: заодно уточняем пометку «(ВИШ)».
           teachers.noteFromLessons(t.id, fullName ?? t.name, lessons);
           const subjects = [...new Set(lessons.map((o) => o.subject))];
