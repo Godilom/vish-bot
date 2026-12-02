@@ -8,6 +8,7 @@ import type { TeacherService } from "../portal/teachers.js";
 import type { WebinarService } from "../portal/webinars.js";
 import { logger } from "../logger.js";
 import { dispatchPpaEvents, tickPpaAsk } from "../notify/ppa.js";
+import { tickExamReminders, tickSessionDigest } from "../notify/exams.js";
 import type { CalendarPush } from "../calendar/push.js";
 
 const TZ = "Europe/Moscow";
@@ -62,6 +63,8 @@ export function startScheduler(opts: { service: ScheduleService; notifier: Notif
         const watched = await opts.notifier.tickTeacherWatches();
         if (watched) logger.info({ watched }, "teacher watch reminders sent");
         await tickPpaAsk(opts.notifier, opts.repo, opts.service);
+        // Экзамены и зачёты накануне и за 3 дня (18:00–21:00; решение 159).
+        await tickExamReminders(opts.notifier, opts.repo, opts.service);
       } catch (err) {
         logger.error({ err }, "reminder tick failed");
       }
@@ -98,6 +101,17 @@ export function startScheduler(opts: { service: ScheduleService; notifier: Notif
     }
   };
   jobs.push(new Cron("23 8-21 * * *", { timezone: TZ, protect: true, name: "ppa" }, () => runPpa("cron")));
+  // Весть группе о расписании сессии (вышло или поменялось) — из базы, раз в 10 минут днём.
+  jobs.push(
+    new Cron("*/10 10-20 * * *", { timezone: TZ, protect: true, name: "session-digest" }, async () => {
+      try {
+        const sent = await tickSessionDigest(opts.notifier, opts.repo, opts.service);
+        if (sent) logger.info({ sent }, "session digest sent");
+      } catch (err) {
+        logger.warn({ err: (err as Error).name }, "session digest failed");
+      }
+    }),
+  );
   setTimeout(() => void runPpa("startup"), 90_000).unref();
   if (opts.webinars) {
     const webinars = opts.webinars;

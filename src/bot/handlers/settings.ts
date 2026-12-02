@@ -190,6 +190,10 @@ settingsHandlers.callbackQuery(/^s:(\w+)(?::(.+))?$/, async (ctx) => {
       patch.notifySession = !user.notifySession;
       toast = patch.notifySession ? "Буду присылать изменения расписания сессии" : "Сессию не отслеживаю";
       break;
+    case "exams":
+      patch.notifyExams = !user.notifyExams;
+      toast = patch.notifyExams ? "Напомню об экзаменах и зачётах накануне и за 3 дня" : "Об экзаменах и зачётах не напоминаю";
+      break;
     case "notices":
       patch.notifyNotices = !user.notifyNotices;
       break;

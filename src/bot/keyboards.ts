@@ -479,6 +479,7 @@ export const SETTINGS_SECTION_OF: Record<string, SettingsSection> = {
   each: "remind",
   distance: "remind",
   evening: "remind",
+  exams: "remind",
   quiet: "remind",
   format: "look",
   theme: "look",
@@ -528,6 +529,8 @@ export function settingsKeyboard(user: User, group: LogicalGroup | null, opts: S
       kb.text(`⏱ Перед каждой парой: ${minutesLabel(user.remindEachMin)}`, "s:each").row();
       kb.text(`💻 Дистант, ссылка на вебинар: ${minutesLabel(user.remindDistanceMin)}`, "s:distance").row();
       kb.text(`🌙 Вечером на завтра: ${user.eveningAt ?? "выкл"}`, "s:evening").row();
+      // Накануне и за 3 дня до сдачи и весть о расписании сессии (решение 159).
+      kb.text(`📝 Об экзаменах и зачётах: ${onoff(user.notifyExams)}`, "s:exams").row();
       kb.text(`🤫 Тихие часы: ${user.quietFrom ? `${user.quietFrom}–${user.quietTo}` : "выкл"}`, "s:quiet").row();
       return back();
     case "look":
@@ -587,6 +590,7 @@ export const SETTINGS_CLICK_LABELS: Record<string, string> = {
   each: "Перед каждой парой",
   distance: "Дистант",
   evening: "Вечером на завтра",
+  exams: "Об экзаменах и зачётах",
   quiet: "Тихие часы",
   format: "Формат",
   theme: "Оформление картинок",

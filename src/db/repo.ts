@@ -111,6 +111,8 @@ export interface User {
   notifySession: boolean;
   /** Присылать ли PDF со слайдами записанных вебинаров. */
   wantSlides: boolean;
+  /** Напоминания об экзаменах и зачётах и весть о расписании сессии (решение 159); по умолчанию вкл. */
+  notifyExams: boolean;
   /** «Усиленная анонимность»: не связывать этот аккаунт с человеком из файла старост. */
   anon: boolean;
   /** Показывать ли преподавателя в расписании и выделять ли его. */
@@ -159,6 +161,7 @@ interface UserRow {
   notify_changes: number;
   notify_session: number;
   want_slides: number | null;
+  notify_exams?: number | null;
   anon: number | null;
   teacher_view: string | null;
   teacher_mode: number | null;
@@ -276,6 +279,7 @@ function rowToUser(r: UserRow): User {
     notifyChanges: r.notify_changes === 1,
     notifySession: r.notify_session === 1,
     wantSlides: r.want_slides === 1,
+    notifyExams: r.notify_exams !== 0,
     anon: r.anon === 1,
     teacherView: (r.teacher_view as TeacherView) ?? "bold",
     teacherMode: r.teacher_mode === 1,
@@ -676,6 +680,7 @@ export class Repo {
     if (patch.quietTo !== undefined) map.quiet_to = patch.quietTo;
     if (patch.topics !== undefined) map.topics = JSON.stringify(patch.topics);
     if (patch.wantSlides !== undefined) map.want_slides = patch.wantSlides ? 1 : 0;
+    if (patch.notifyExams !== undefined) map.notify_exams = patch.notifyExams ? 1 : 0;
     if (patch.anon !== undefined) map.anon = patch.anon ? 1 : 0;
     if (patch.teacherView !== undefined) map.teacher_view = patch.teacherView;
     if (patch.teacherMode !== undefined) map.teacher_mode = patch.teacherMode ? 1 : 0;

@@ -252,3 +252,106 @@ describe("пересдачи (ППА) в расписании преподава
     expect((await broken.lessons({ id: 653, name: "x" }, "2026-11-24", "2026-11-24")).lessons).toEqual([]);
   });
 });
+
+describe("напоминания и весть о сессии", () => {
+  const D = "2026-12-21";
+  const at = (minutes: number) => ({ date: D, minutes }) as unknown as import("../src/time.js").WallClock;
+  const at2 = (date: string, minutes: number) => ({ date, minutes }) as unknown as import("../src/time.js").WallClock;
+
+  function setup(lessons: () => Occurrence[]) {
+    const repo = new Repo(openDatabase(":memory:"));
+    repo.touchUser(USER, "student_u", "Студент");
+    repo.updateUser(USER, { groupKey: G.key, subgroup: 1 });
+    repo.touchUser(8, "t", "Препод");
+    repo.updateUser(8, { groupKey: G.key, teacherMode: true });
+    const service = {
+      group: (k: string) => (k === G.key ? G : null),
+      groups: () => [G],
+      materialize: (_g: LogicalGroup, from: LocalDate, to: LocalDate) => lessons().filter((o) => o.date >= from && o.date <= to),
+      ppaLessons: () => [],
+    } as unknown as ScheduleService;
+    const sent: Array<{ id: number; html: string; kb: unknown }> = [];
+    const sender = {
+      send: async (u: { id: number }, html: string, o: { replyMarkup?: unknown }) => {
+        sent.push({ id: u.id, html, kb: o.replyMarkup });
+        return true;
+      },
+      inQuietHours: () => false,
+    };
+    return { repo, service, sent, sender };
+  }
+
+  it("накануне и за 3 дня, вечером, один раз; чужая подгруппа и преподаватель — нет; «🔕» выключает", async () => {
+    const { tickExamReminders } = await import("../src/notify/exams.js");
+    const L = [
+      occ("2026-12-22", "Теория вероятностей", "экз"),
+      occ("2026-12-21", "Теория вероятностей", "конс", { start: 13 * 60 }),
+      occ("2026-12-24", "Физическая культура", "зач"),
+      occ("2026-12-22", "Матанализ", "экз", { subgroup: 2 }),
+    ];
+    const { repo, service, sent, sender } = setup(() => L);
+    expect(await tickExamReminders(sender, repo, service, at(12 * 60))).toBe(0);
+    expect(await tickExamReminders(sender, repo, service, at(18 * 60))).toBe(2);
+    expect(sent.map((s) => s.id)).toEqual([USER, USER]);
+    expect(sent[0]!.html).toContain("Завтра экзамен");
+    expect(sent[0]!.html).toContain("Теория вероятностей");
+    expect(sent[0]!.html).toContain("консультация");
+    expect(sent[0]!.html).not.toContain("Матанализ");
+    expect(sent[1]!.html).toContain("Через 3 дня — зачёт");
+    expect(JSON.stringify(sent[0]!.kb)).toContain("exn:off");
+    expect(await tickExamReminders(sender, repo, service, at(18 * 60 + 1))).toBe(0);
+    repo.updateUser(USER, { notifyExams: false });
+    const again = setup(() => L);
+    again.repo.updateUser(USER, { notifyExams: false });
+    expect(await tickExamReminders(again.sender, again.repo, again.service, at(18 * 60))).toBe(0);
+  });
+
+  it("весть: первый проход тихий; вышло расписание; перенос и новая сдача; пустой список — не верим", async () => {
+    const { tickSessionDigest } = await import("../src/notify/exams.js");
+    let L: Occurrence[] = [];
+    const { repo, service, sent, sender } = setup(() => L);
+    expect(await tickSessionDigest(sender, repo, service, at2("2026-12-02", 11 * 60))).toBe(0);
+    L = [occ("2026-12-22", "Теория вероятностей", "экз"), occ("2026-12-24", "Физическая культура", "зач")];
+    expect(await tickSessionDigest(sender, repo, service, at2("2026-12-02", 11 * 60 + 10))).toBe(1);
+    expect(sent[0]!.html).toContain("Вышло расписание сессии ВИШ-12-24");
+    expect(sent[0]!.html).toContain("1 экзамен и 1 зачёт");
+    expect(await tickSessionDigest(sender, repo, service, at2("2026-12-02", 11 * 60 + 20))).toBe(0);
+    L = [occ("2026-12-23", "Теория вероятностей", "экз", { room: "Б-307" }), occ("2026-12-24", "Физическая культура", "зач"), occ("2026-12-26", "Базы данных", "кп")];
+    expect(await tickSessionDigest(sender, repo, service, at2("2026-12-02", 11 * 60 + 30))).toBe(1);
+    expect(sent[1]!.html).toContain("Изменилось расписание сессии");
+    expect(sent[1]!.html).toContain("🔁 <b>Теория вероятностей</b>");
+    expect(sent[1]!.html).toContain("Б-307");
+    expect(sent[1]!.html).toContain("➕ <b>Базы данных</b>");
+    L = [];
+    expect(await tickSessionDigest(sender, repo, service, at2("2026-12-02", 11 * 60 + 40))).toBe(0);
+    // Ночью — молчит.
+    expect(await tickSessionDigest(sender, repo, service, at2("2026-12-02", 23 * 60))).toBe(0);
+  });
+
+  it("кнопка «🔕 Не напоминать» выключает и меняется на «🔔 Вернуть»", async () => {
+    const { deps } = makeDeps();
+    const calls = await run(deps, press("exn:off"));
+    expect(deps.repo.getUser(USER)!.notifyExams).toBe(false);
+    expect(JSON.stringify(calls.find((c) => c.method === "editMessageReplyMarkup")?.payload)).toContain("exn:on");
+    await run(deps, press("exn:on"));
+    expect(deps.repo.getUser(USER)!.notifyExams).toBe(true);
+  });
+});
+
+describe("экран: календарь и чужая группа", () => {
+  it("«📆 В календарь» присылает .ics только со сдачами и консультацией, с напоминанием за сутки", async () => {
+    const { deps } = makeDeps();
+    const calls = await run(deps, press("ses:ics:exam"));
+    const doc = calls.find((c) => c.method === "sendDocument");
+    expect(doc).toBeTruthy();
+    expect(String(doc!.payload.caption)).toContain("2 экзамена и консультации");
+  });
+
+  it("у чужой группы переключатель помнит группу", async () => {
+    const { deps } = makeDeps();
+    const calls = await run(deps, text("экзамены 14-24"));
+    expect(JSON.stringify(calls.find((c) => c.method === "sendMessage")?.payload.reply_markup)).toContain("ses:credit:виш-14-24");
+    const edit = (await run(deps, press("ses:credit:виш-14-24"))).find((c) => c.method === "editMessageText");
+    expect(String(edit?.payload.text)).toContain("Зачёты · ВИШ-14-24");
+  });
+});

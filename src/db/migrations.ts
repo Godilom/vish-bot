@@ -659,4 +659,9 @@ export const MIGRATIONS: string[] = [
     draft TEXT
   );
   `,
+  // Экзамены и зачёты (решение 159): напоминание накануне и за 3 дня и весть
+  // о расписании сессии. По умолчанию включено; «🔕» под напоминанием выключает.
+  `
+  ALTER TABLE users ADD COLUMN notify_exams INTEGER NOT NULL DEFAULT 1;
+  `,
 ];

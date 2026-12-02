@@ -78,11 +78,18 @@ export function sessionText(entries: SessionEntry[], opts: SessionTextOpts): str
   return lines.join("\n");
 }
 
-/** Переключатель видов под списком; текущий отмечен точкой. Пусто вокруг — всё равно можно переключиться. */
-export function sessionKeyboard(kind: SessionKind, opts: { image?: boolean } = {}): InlineKeyboard {
+/**
+ * Под списком: переключатель видов (текущий — с точками), «📆 В календарь» и
+ * «🖼 Картинкой». У чужой группы ключ едет в кнопке: иначе переключатель
+ * показал бы свою.
+ */
+export function sessionKeyboard(kind: SessionKind, opts: { image?: boolean; calendar?: boolean; groupKey?: string } = {}): InlineKeyboard {
+  const tail = opts.groupKey ? `:${opts.groupKey}` : "";
   const tab = (k: SessionKind, label: string): string => (k === kind ? `• ${label} •` : label);
-  const kb = new InlineKeyboard().text(tab("all", "Всё"), "ses:all").text(tab("exam", "Экзамены"), "ses:exam").text(tab("credit", "Зачёты"), "ses:credit");
-  if (opts.image) kb.row().text("🖼 Картинкой", `ses:img:${kind}`);
+  const kb = new InlineKeyboard().text(tab("all", "Всё"), `ses:all${tail}`).text(tab("exam", "Экзамены"), `ses:exam${tail}`).text(tab("credit", "Зачёты"), `ses:credit${tail}`);
+  if (opts.calendar || opts.image) kb.row();
+  if (opts.calendar) kb.text("📆 В календарь", `ses:ics:${kind}${tail}`);
+  if (opts.image) kb.text("🖼 Картинкой", `ses:img:${kind}${tail}`);
   return kb;
 }
 

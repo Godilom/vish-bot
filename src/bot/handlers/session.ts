@@ -7,18 +7,20 @@
  * У преподавателя в режиме преподавателя — его экзамены и зачёты по всем
  * группам, вместе с пересдачами (ППА).
  */
-import { Composer } from "grammy";
+import { Composer, InlineKeyboard, InputFile } from "grammy";
 import type { BotContext } from "../context.js";
 import { BTN } from "../keyboards.js";
 import { groupLessons, groupRequiredText, myPpa, needGroup, posterPlan, sendPoster } from "../views.js";
 import { ownTeacherRef } from "../teacherMode.js";
 import { parseSessionQuery, SESSION_HORIZON_DAYS, SESSION_TITLES, sessionEntries, sessionKeyboard, sessionSummary, sessionText, type SessionEntry, type SessionKind } from "../sessionView.js";
 import { clampHtml } from "../../schedule/format.js";
+import { buildIcs, icsFileName } from "../../schedule/ics.js";
 import { findGroup, type LogicalGroup } from "../../schedule/groups.js";
 import { loadProfile, profileLessons } from "../../people/profile.js";
 import { addDays, todayMsk } from "../../time.js";
 import { logger } from "../../logger.js";
 import { platformOf } from "../../max/store.js";
+import { EXAMS_OFF_CB, EXAMS_ON_CB, examRemindKb } from "../../notify/exams.js";
 
 export const sessionHandlers = new Composer<BotContext>();
 
@@ -61,22 +63,29 @@ function groupData(ctx: BotContext, group: LogicalGroup, kind: SessionKind): Ses
   };
 }
 
+/** Список: чужая группа, иначе преподаватель в режиме преподавателя, иначе своя группа. */
+async function loadSession(ctx: BotContext, kind: SessionKind, group?: LogicalGroup): Promise<SessionData | null> {
+  if (!group) {
+    const teacher = await teacherData(ctx, kind);
+    if (teacher) return teacher;
+  }
+  const g = group ?? needGroup(ctx);
+  return g ? groupData(ctx, g, kind) : null;
+}
+
 /**
  * Показать список. group — чужая группа (из текста «экзамены 12-24»); без неё —
  * своя или, в режиме преподавателя, свои экзамены. forceImage — «🖼 Картинкой».
  */
 export async function showSession(ctx: BotContext, kind: SessionKind, opts: { group?: LogicalGroup; edit?: boolean; forceImage?: boolean } = {}): Promise<void> {
-  let data: SessionData | null = null;
-  if (!opts.group) data = await teacherData(ctx, kind);
-  if (!data) {
-    const group = opts.group ?? needGroup(ctx);
-    if (!group) return void (await ctx.reply(groupRequiredText()));
-    data = groupData(ctx, group, kind);
-  }
+  const data = await loadSession(ctx, kind, opts.group);
+  if (!data) return void (await ctx.reply(groupRequiredText()));
   ctx.deps.repo.bumpCounter(todayMsk(), `session:${kind}`, platformOf(ctx.chat?.id));
   const today = todayMsk();
+  const groupKey = opts.group && opts.group.key !== ctx.user.groupKey ? opts.group.key : undefined;
   const text = sessionText(data.entries, { owner: data.owner, kind, today, teacherView: ctx.user.teacherView, showGroups: data.showGroups, emptyNote: data.emptyNote });
   const hasImages = !!ctx.deps.renderer;
+  const calendar = data.entries.length > 0;
   const plan = posterPlan(ctx, { edit: opts.edit, forceImage: opts.forceImage }, data.entries.length > 0);
   const renderer = ctx.deps.renderer;
   if (plan.image && renderer?.renderSession && data.entries.length) {
@@ -86,9 +95,9 @@ export async function showSession(ctx: BotContext, kind: SessionKind, opts: { gr
     } catch (err) {
       logger.warn({ err: String(err) }, "session image render failed, falling back to text");
     }
-    if (png && (await sendPoster(ctx, png, data.fileName, plan.text ? text : null, sessionKeyboard(kind), plan))) return;
+    if (png && (await sendPoster(ctx, png, data.fileName, plan.text ? text : null, sessionKeyboard(kind, { calendar, groupKey }), plan))) return;
   }
-  const kb = sessionKeyboard(kind, { image: hasImages && data.entries.length > 0 });
+  const kb = sessionKeyboard(kind, { image: hasImages && data.entries.length > 0, calendar, groupKey });
   if (plan.editingText) {
     try {
       await ctx.editMessageText(clampHtml(text), { parse_mode: "HTML", reply_markup: kb });
@@ -99,6 +108,27 @@ export async function showSession(ctx: BotContext, kind: SessionKind, opts: { gr
   }
   await ctx.reply(clampHtml(text), { parse_mode: "HTML", reply_markup: kb });
 }
+
+/**
+ * «📆 В календарь»: файл .ics только со сдачами этого вида и консультациями
+ * перед экзаменами; телефон напомнит за сутки до каждой. Подписка на всё
+ * расписание («📆 Календарь телефона») сессию и так содержит — это для тех,
+ * кому нужны только экзамены.
+ */
+async function sendSessionIcs(ctx: BotContext, kind: SessionKind, group?: LogicalGroup): Promise<void> {
+  const data = await loadSession(ctx, kind, group);
+  if (!data) return void (await ctx.reply(groupRequiredText()));
+  if (!data.entries.length) return void (await ctx.reply("Впереди сдач нет — в календарь добавлять нечего."));
+  const lessons = data.entries.flatMap((e) => (e.consult ? [e.consult, e.item] : [e.item]));
+  const ics = buildIcs({ name: `${SESSION_TITLES[kind]} — ${data.owner}`, lessons, alarmMinutes: SESSION_ICS_ALARM_MIN });
+  ctx.deps.repo.bumpCounter(todayMsk(), "session:ics", platformOf(ctx.chat?.id));
+  await ctx.replyWithDocument(new InputFile(Buffer.from(ics, "utf8"), icsFileName(`${data.owner}_сессия`, todayMsk())), {
+    caption: `📆 ${sessionSummary(data.entries)}${data.entries.some((e) => e.consult) ? " и консультации" : ""}. Открой файл — телефон добавит их в календарь и напомнит за сутки до каждой.`,
+  });
+}
+
+/** Напоминание в файле календаря — за сутки. */
+export const SESSION_ICS_ALARM_MIN = 24 * 60;
 
 /**
  * Текст «экзамены», «зачёты», «сессия» (и «экзамены 12-24»): true — показали
@@ -124,13 +154,34 @@ sessionHandlers.callbackQuery("more:session", async (ctx) => {
   await ctx.answerCallbackQuery();
   await showSession(ctx, "all");
 });
-// Переключатель под списком. У постера — новое сообщение (картинку в текст на
-// месте не превратить), у текста — правка на месте.
-sessionHandlers.callbackQuery(/^ses:(all|exam|credit)$/, async (ctx) => {
+/** Группа из хвоста кнопки (чужая группа); нет хвоста — своя. Пропала — тоже своя. */
+const tailGroup = (ctx: BotContext, key: string | undefined): LogicalGroup | undefined => (key ? (ctx.deps.service.group(key) ?? undefined) : undefined);
+
+// Переключатель под списком. У постера — картинка меняется на месте, у текста — правка на месте.
+sessionHandlers.callbackQuery(/^ses:(all|exam|credit)(?::(.+))?$/, async (ctx) => {
   await ctx.answerCallbackQuery();
-  await showSession(ctx, ctx.match[1] as SessionKind, { edit: true });
+  await showSession(ctx, ctx.match[1] as SessionKind, { edit: true, group: tailGroup(ctx, ctx.match[2]) });
 });
-sessionHandlers.callbackQuery(/^ses:img:(all|exam|credit)$/, async (ctx) => {
+sessionHandlers.callbackQuery(/^ses:img:(all|exam|credit)(?::(.+))?$/, async (ctx) => {
   await ctx.answerCallbackQuery();
-  await showSession(ctx, ctx.match[1] as SessionKind, { forceImage: true });
+  await showSession(ctx, ctx.match[1] as SessionKind, { forceImage: true, group: tailGroup(ctx, ctx.match[2]) });
+});
+sessionHandlers.callbackQuery(/^ses:ics:(all|exam|credit)(?::(.+))?$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await sendSessionIcs(ctx, ctx.match[1] as SessionKind, tailGroup(ctx, ctx.match[2]));
+});
+
+// «🔕 Не напоминать об экзаменах» под напоминанием и вестью о сессии — и
+// «🔔 Вернуть» на том же месте (обратимость). То же — ⚙️ → ⏰ Напоминания.
+sessionHandlers.callbackQuery([EXAMS_OFF_CB, EXAMS_ON_CB], async (ctx) => {
+  const on = ctx.callbackQuery.data === EXAMS_ON_CB;
+  ctx.deps.repo.updateUser(ctx.user.id, { notifyExams: on });
+  ctx.user.notifyExams = on;
+  await ctx.answerCallbackQuery({ text: on ? "Снова напомню об экзаменах и зачётах накануне и за 3 дня" : "Больше не напоминаю об экзаменах. Вернуть — кнопкой здесь или в ⚙️ Настройки → ⏰ Напоминания" });
+  const kb = on ? examRemindKb() : new InlineKeyboard().text("📝 Все экзамены и зачёты", "more:session").row().text("🔔 Вернуть напоминания", EXAMS_ON_CB);
+  try {
+    await ctx.editMessageReplyMarkup({ reply_markup: kb });
+  } catch (err) {
+    logger.debug({ err: String(err) }, "exam reminder markup not edited");
+  }
 });
