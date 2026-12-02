@@ -15,7 +15,7 @@ import { parseStartPayload, resolveGroupRef } from "../deeplink.js";
 import { aiLimits } from "../../ai/limits.js";
 import { candidatesKeyboard, showPerson } from "../people.js";
 import { ershovNamesakes, isErshovQuery, sendErshovCard } from "../easter.js";
-import { clearHit, hitLabel, hitShort, searchPeople, tiedWith, type PersonHit } from "../../people/search.js";
+import { clearHit, hitLabel, peopleLine, searchPeople, tiedWith, type PersonHit } from "../../people/search.js";
 import { refKey } from "../../people/ref.js";
 import { clampHtml, esc } from "../../schedule/format.js";
 import { buildInlineResults, buildPeopleResults, parseInlineQuery } from "../inline.js";
@@ -415,7 +415,7 @@ async function localSearch(ctx: BotContext, query: string, opts: { freeText?: bo
     }
     if (people.length) {
       const guess = people.every((h) => h.fuzzy);
-      parts.push(`<b>Люди</b>${guess ? " (похожие по написанию)" : ""}: ${people.map((h) => esc(hitShort(h))).join("; ")}`);
+      parts.push(`<b>Люди</b>${guess ? " (похожие по написанию)" : ""}: ${esc(peopleLine(people))}`);
       if (buttons % 3) kb.row();
       for (const h of people) kb.text(hitLabel(h), `ppo:${refKey(h.ref)}`).row();
       buttons += people.length;

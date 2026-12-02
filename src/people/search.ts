@@ -31,6 +31,8 @@ export interface PersonHit {
   groupTitle?: string;
   /** Преподаватель известен только по странице вебинаров. */
   webinarOnly?: boolean;
+  /** Чем отличается от полного тёзки в том же списке: группы ВИШ или кафедра. */
+  hint?: string;
 }
 
 /** Что со студентами в этом поиске: искали, выключено, лимит, слишком короткий запрос. */
@@ -76,7 +78,9 @@ export async function searchPeople(deps: Deps, query: string, opts: PeopleSearch
       const scored = opts.localOnly ? deps.teachers.searchLocal(q, 5) : await deps.teachers.searchScored(q, 6).catch(() => []);
       // Пометку «(ВИШ)» ставит карта, а ночной обход до этой фамилии мог ещё не дойти.
       if (!opts.localOnly) await deps.teachers.ensureMapped(scored.map((x) => x.ref)).catch(() => undefined);
-      for (const x of scored) hits.push({ ref: { kind: "teacher", id: x.ref.id }, role: "teacher", name: x.ref.name, fuzzy: x.fuzzy, score: x.score, vish: teacherVish(deps, x.ref.id, x.ref.name) });
+      // Портал иногда держит одного человека дважды (тот же id из справочника и
+      // из карты) — кнопка-двойник ничего нового не открывает.
+      for (const x of scored) if (!hits.some((h) => h.ref.kind === "teacher" && h.ref.id === x.ref.id)) hits.push({ ref: { kind: "teacher", id: x.ref.id }, role: "teacher", name: x.ref.name, fuzzy: x.fuzzy, score: x.score, vish: teacherVish(deps, x.ref.id, x.ref.name) });
     }
     for (const w of deps.webinars?.searchScored(q, 5) ?? []) {
       if (hits.some((h) => h.role === "teacher" && samePerson(h.name, w.teacher.name))) continue;
@@ -104,7 +108,36 @@ export async function searchPeople(deps: Deps, query: string, opts: PeopleSearch
 
   // При равных очках «наш» (ВИШ) впереди однофамильцев из других институтов.
   hits.sort((a, b) => Number(a.fuzzy) - Number(b.fuzzy) || b.score - a.score || Number(b.vish) - Number(a.vish) || a.name.localeCompare(b.name, "ru"));
-  return { hits: hits.slice(0, opts.limit ?? 8), students };
+  return { hits: markNamesakes(deps, hits.slice(0, opts.limit ?? 8)), students };
+}
+
+/** «Кафедра Промышленной электроники» → «каф. ПЭ». */
+function departmentShort(department: string): string {
+  const words = department
+    .replace(/^\s*кафедра\s+/iu, "")
+    .split(/[\s,]+/)
+    .filter((w) => w.length > 2);
+  const abbr = words.map((w) => w[0]!.toUpperCase()).join("");
+  return abbr ? `каф. ${abbr.slice(0, 6)}` : "";
+}
+
+/**
+ * Полные тёзки среди преподавателей (у портала это разные записи: другая
+ * кафедра, совместительство) — подпись, по которой их можно различить: группы
+ * ВИШ, где ведёт, иначе кафедра. Раньше две одинаковые кнопки выглядели как
+ * сбой поиска.
+ */
+export function markNamesakes(deps: Pick<Deps, "repo">, hits: PersonHit[]): PersonHit[] {
+  const count = new Map<string, number>();
+  const key = (h: PersonHit): string => h.name.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+  for (const h of hits) if (h.role === "teacher" && !h.webinarOnly) count.set(key(h), (count.get(key(h)) ?? 0) + 1);
+  return hits.map((h) => {
+    if (h.role !== "teacher" || h.webinarOnly || h.ref.kind !== "teacher" || (count.get(key(h)) ?? 0) < 2) return h;
+    const row = deps.repo.teacherMapById(h.ref.id);
+    const groups = (row?.groups ?? []).map((g) => shortGroupTitle(g)).filter(Boolean);
+    const hint = groups.length ? groups.slice(0, 2).join(", ") + (groups.length > 2 ? "…" : "") : row?.department ? departmentShort(row.department) : "";
+    return hint ? { ...h, hint } : h;
+  });
 }
 
 /**
@@ -135,12 +168,30 @@ function shortGroup(title: string | undefined): string {
 }
 
 /** Подпись кнопки с человеком — одна и та же в любом разделе бота. */
-export function hitLabel(h: Pick<PersonHit, "role" | "name" | "vish" | "webinarOnly" | "groupTitle">): string {
-  if (h.role === "teacher") return `👨‍🏫 ${h.name}${h.vish ? (h.webinarOnly ? " (ВИШ, дистант)" : " (ВИШ)") : ""}`.slice(0, 60);
+export function hitLabel(h: Pick<PersonHit, "role" | "name" | "vish" | "webinarOnly" | "groupTitle"> & { hint?: string }): string {
+  if (h.role === "teacher") {
+    const tag = h.vish ? (h.webinarOnly ? " (ВИШ, дистант)" : " (ВИШ)") : "";
+    // Различающая подпись не должна отрезаться: укорачиваем имя, а не её.
+    const tail = `${tag}${h.hint ? ` · ${h.hint}` : ""}`;
+    const name = h.hint && `👨‍🏫 ${h.name}${tail}`.length > 60 ? shortName(h.name) : h.name;
+    return `👨‍🏫 ${name}${tail}`.slice(0, 60);
+  }
   return `🎓 ${h.name} · ${shortGroup(h.groupTitle)}`.slice(0, 60);
 }
 
 /** Короткое имя для строк вроде «Похожи: …». */
 export function hitShort(h: PersonHit): string {
-  return h.role === "teacher" ? `${shortName(h.name)}${h.vish ? " (ВИШ)" : ""}` : `${h.name} (${shortGroup(h.groupTitle)})`;
+  return h.role === "teacher" ? `${shortName(h.name)}${h.vish ? " (ВИШ)" : ""}${h.hint ? ` · ${h.hint}` : ""}` : `${h.name} (${shortGroup(h.groupTitle)})`;
+}
+
+/**
+ * Строка «Люди: …». Инициалы схлопывают разных людей («Петров Виктор
+ * Николаевич» и «Петров Виталий Николаевич» — оба «Петров В. Н.»): у таких —
+ * полное имя.
+ */
+export function peopleLine(hits: PersonHit[]): string {
+  const shorts = hits.map(hitShort);
+  return hits
+    .map((h, i) => (h.role === "teacher" && shorts.filter((s) => s === shorts[i]).length > 1 && !h.hint ? `${h.name}${h.vish ? " (ВИШ)" : ""}` : shorts[i]!))
+    .join("; ");
 }

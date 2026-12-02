@@ -165,6 +165,9 @@ function isTextMessage(ctx: BotContext): boolean {
 export async function showPerson(ctx: BotContext, ref: PersonRef, date: LocalDate, opts: { mode?: "day" | "week"; edit?: boolean; others?: PersonHit[]; self?: PersonHit } = {}): Promise<boolean> {
   const mode = opts.mode ?? "day";
   if (ref.kind === "student" && !studentsEnabled(ctx.deps)) return false;
+  // Расписание преподавателя идёт с портала — пока ждём, в чате «печатает…»,
+  // а не тишина после нажатия.
+  if (ref.kind === "teacher" && ctx.chat) void ctx.replyWithChatAction("typing").catch(() => undefined);
   let p: PersonProfile | null;
   try {
     p = await loadProfile(ctx.deps, ref, ctx.user.id);

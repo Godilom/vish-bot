@@ -3,6 +3,7 @@
  * signed-in accounts, so this service runs on a separate, credentialed client.
  * The directory is cached in the database for a day; schedule pages for 15 min.
  */
+import { isNetworkError } from "./http.js";
 import { PortalAuthError, type PortalClient } from "./client.js";
 import type { Repo } from "../db/repo.js";
 import type { ScheduleService } from "../schedule/service.js";
@@ -384,7 +385,9 @@ export class TeacherService {
     } catch (err) {
       // Учётка отвалилась посреди обхода — это не «битый» id: не отмечаем,
       // проверим, когда вход вернётся.
-      if (err instanceof PortalAuthError || !this.portal.authenticated) {
+      // Портал лежит по сети — тоже не «битый» id: иначе за время простоя обход
+      // пометил бы проверенными (и не ВИШ) всех, до кого дошёл.
+      if (err instanceof PortalAuthError || !this.portal.authenticated || isNetworkError(err)) {
         logger.debug({ err: String(err), teacherId }, "teacher map refresh skipped: no account session");
         return null;
       }
