@@ -10,6 +10,7 @@ import { freeTextSearch, miscHandlers } from "./handlers/misc.js";
 import { calFeedHandlers } from "./handlers/calFeeds.js";
 import { ppaHandlers } from "./handlers/ppa.js";
 import { sessionHandlers } from "./handlers/session.js";
+import { starostaHandlers } from "./handlers/starosta.js";
 import { hubHandlers } from "./handlers/hub.js";
 import { slidesHandlers } from "./handlers/slides.js";
 import { askHandlers } from "./handlers/ask.js";
@@ -173,6 +174,7 @@ export function createBot(deps: Deps): Bot<BotContext> {
   bot.use(hubHandlers);
   bot.use(ppaHandlers);
   bot.use(sessionHandlers);
+  bot.use(starostaHandlers);
   // «слайды история» в личке и кнопка «📎 Слайды» под днём: до misc, где любой текст — поиск.
   bot.use(slidesHandlers);
   bot.use(miscHandlers);

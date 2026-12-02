@@ -2464,6 +2464,21 @@
    }
   },
   {
+   "id": "adr-160",
+   "adr": 160,
+   "date": "2026-12-02",
+   "group": "people",
+   "kind": "feature",
+   "title": "Старосты групп",
+   "text": "Админ записывает старост командой, студенты видят старосту под номером группы и на вопрос кто староста.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
+   }
+  },
+  {
    "id": "g-santa-room",
    "date": "2026-12-01",
    "group": "news",

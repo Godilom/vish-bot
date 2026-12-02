@@ -355,3 +355,67 @@ describe("экран: календарь и чужая группа", () => {
     expect(String(edit?.payload.text)).toContain("Зачёты · ВИШ-14-24");
   });
 });
+
+describe("старосты (решение 160)", () => {
+  it("разбор запроса и команды админа", async () => {
+    const { parseStarostaQuery, parseStarostaArgs } = await import("../src/bot/handlers/starosta.js");
+    expect(parseStarostaQuery("кто староста?")).toEqual({ rest: "" });
+    expect(parseStarostaQuery("Кто староста 12-24")).toEqual({ rest: "12-24" });
+    expect(parseStarostaQuery("староста группы 14-24")).toEqual({ rest: "14-24" });
+    expect(parseStarostaQuery("староста сказал, что пары не будет")).toBeNull();
+    expect(parseStarostaArgs("12-24 Иванов Иван Иванович @ivan_example макс: Иван Иванов")).toEqual({ group: "12-24", fio: "Иванов Иван Иванович", tg: "@ivan_example", max: "Иван Иванов" });
+    expect(parseStarostaArgs("виш-12-24 Петрова Анна")).toEqual({ group: "виш-12-24", fio: "Петрова Анна", tg: null, max: null });
+    expect(parseStarostaArgs("12-24")).toBeNull();
+  });
+
+  it("админ записывает; студент видит блок на «кто староста 12-24» и под вопросом о группе; без группы — нет", async () => {
+    const { starostaHandlers } = await import("../src/bot/handlers/starosta.js");
+    const { scheduleHandlers } = await import("../src/bot/handlers/schedule.js");
+    const { deps } = makeDeps();
+    const runAs = async (u: Update, admin: boolean): Promise<Call[]> => {
+      const calls: Call[] = [];
+      const api = new Api("123:FAKE");
+      api.config.use(async (_p, method, payload) => {
+        calls.push({ method, payload: payload as Record<string, unknown> });
+        return { ok: true, result: { message_id: 50, date: 0, chat: { id: USER, type: "private" } } as never };
+      });
+      const ctx = new Context(u, api, ME) as BotContext;
+      ctx.deps = deps;
+      ctx.user = deps.repo.getUser(USER)!;
+      ctx.isAdmin = admin;
+      const chain = new Composer<BotContext>();
+      chain.use(starostaHandlers);
+      chain.use(scheduleHandlers);
+      chain.use(miscHandlers);
+      chain.on("message:text", (c) => freeTextSearch(c, c.msg.text));
+      await chain.middleware()(ctx, async () => undefined);
+      return calls;
+    };
+    const cmd = (t: string): Update => {
+      const u = text(t);
+      u.message!.entities = [{ type: "bot_command", offset: 0, length: t.split(" ")[0]!.length }];
+      return u;
+    };
+    // Не админ — команда не работает.
+    await runAs(cmd("/starosta 12-24 Иванов Иван Иванович @ivan_example макс: Иван Иванов"), false);
+    expect(deps.repo.starosta(G.key)).toBeNull();
+    const added = await runAs(cmd("/starosta 12-24 Иванов Иван Иванович @ivan_example макс: Иван Иванов"), true);
+    expect(sent(added)).toContain("Записал");
+    expect(deps.repo.starosta(G.key)).toEqual({ groupKey: G.key, fio: "Иванов Иван Иванович", tg: "@ivan_example", max: "Иван Иванов" });
+    const asked = sent(await runAs(text("кто староста 12-24?"), false));
+    expect(asked).toContain("👤 Староста ВИШ-12-24: <b>Иванов Иван Иванович</b>");
+    expect(asked).toContain("Телеграмм: @ivan_example · МАКС: Иван Иванов");
+    expect(sent(await runAs(text("кто староста"), false))).toContain("Иванов");
+    expect(sent(await runAs(text("кто староста 14-24"), false))).toContain("Старосту ВИШ-14-24 бот пока не знает");
+    expect(sent(await runAs(text("12-24"), false))).toContain("👤 Староста: <b>Иванов Иван Иванович</b>");
+    // «Только своя группа» — у чужой строки нет.
+    deps.repo.updateUser(USER, { groupKey: G2.key });
+    await runAs(cmd("/starosta_scope own"), true);
+    expect(sent(await runAs(text("12-24"), false))).not.toContain("Староста");
+    deps.repo.updateUser(USER, { groupKey: null });
+    await runAs(cmd("/starosta_scope all"), true);
+    expect(sent(await runAs(text("кто староста 12-24"), false))).toContain("сначала выбери свою группу");
+    await runAs(cmd("/starosta_del 12-24"), true);
+    expect(deps.repo.starosta(G.key)).toBeNull();
+  });
+});

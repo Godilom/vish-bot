@@ -97,6 +97,14 @@ function rowToItem(r: NewsItemRow): NewsItem {
   return { id: r.id, sourceId: r.source_id, externalId: r.external_id, url: r.url, publishedAt: r.published_at, text: r.text, photoUrl: r.photo_url, topic: r.topic, title: r.title, sentCount: r.sent_count };
 }
 
+/** Староста группы (решение 160): ФИО, ник в Телеграмме, имя или ник в МАКС. */
+export interface Starosta {
+  groupKey: string;
+  fio: string;
+  tg: string | null;
+  max: string | null;
+}
+
 /** Как показывать нижнее меню бота (см. keyboards.ts, menuFor). */
 export type MenuMode = "collapsible" | "once" | "hidden";
 
@@ -2031,6 +2039,27 @@ export class Repo {
   }
 
   /** Отмеченные долги человека в группе — ключи предметов (subjectKey). */
+  // ---------- старосты (решение 160) ----------
+
+  starosta(groupKey: string): Starosta | null {
+    const r = this.db.prepare("SELECT group_key, fio, tg, max FROM starosty WHERE group_key = ?").get(groupKey) as { group_key: string; fio: string; tg: string | null; max: string | null } | undefined;
+    return r ? { groupKey: r.group_key, fio: r.fio, tg: r.tg, max: r.max } : null;
+  }
+
+  starosty(): Starosta[] {
+    return (this.db.prepare("SELECT group_key, fio, tg, max FROM starosty ORDER BY group_key").all() as Array<{ group_key: string; fio: string; tg: string | null; max: string | null }>).map((r) => ({ groupKey: r.group_key, fio: r.fio, tg: r.tg, max: r.max }));
+  }
+
+  setStarosta(s: Starosta): void {
+    this.db
+      .prepare("INSERT INTO starosty (group_key, fio, tg, max, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(group_key) DO UPDATE SET fio = excluded.fio, tg = excluded.tg, max = excluded.max, updated_at = excluded.updated_at")
+      .run(s.groupKey, s.fio, s.tg, s.max, nowIso());
+  }
+
+  deleteStarosta(groupKey: string): boolean {
+    return this.db.prepare("DELETE FROM starosty WHERE group_key = ?").run(groupKey).changes > 0;
+  }
+
   ppaDebts(userId: number, groupKey: string): string[] {
     return (this.db.prepare("SELECT subject_key FROM ppa_debts WHERE user_id = ? AND group_key = ?").all(userId, groupKey) as Array<{ subject_key: string }>).map((r) => r.subject_key);
   }

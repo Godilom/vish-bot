@@ -664,4 +664,15 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE users ADD COLUMN notify_exams INTEGER NOT NULL DEFAULT 1;
   `,
+  // Старосты групп (решение 160): кто староста и как ему написать. Реестр
+  // людей — только в базе на сервере; меняет админ командой /starosta.
+  `
+  CREATE TABLE starosty (
+    group_key TEXT PRIMARY KEY,
+    fio TEXT NOT NULL,
+    tg TEXT,
+    max TEXT,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];
