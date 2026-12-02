@@ -27,7 +27,7 @@ import { isUnreachable } from "./errors.js";
 import { sleep } from "../time.js";
 import { esc } from "../schedule/format.js";
 import { normalizeHandle } from "../students/known.js";
-import { SantaStore, type SantaPlayer, type SantaVia } from "../santa/store.js";
+import { SantaStore, type SantaInput, type SantaPlayer, type SantaVia } from "../santa/store.js";
 import { planDraw, unpairedCount } from "../santa/draw.js";
 import { chunkBlocks } from "./handlers/calFeeds.js";
 import { logger } from "../logger.js";
@@ -39,12 +39,45 @@ export const SANTA_CHAT_URL = "https://t.me/+3m--pw0lJLo2ZjEy";
 const ROOM = "И-105";
 const NAME_MAX = 100;
 const WISHES_MAX = 1000;
-/** Ожидание ФИО и пожеланий: регистрацию не торопим. */
-const PENDING_TTL = 30 * 60_000;
+/** Ожидание ФИО и пожеланий: регистрацию не торопим — сутки (решение 158). */
+const PENDING_TTL = 24 * 60 * 60_000;
 
 const store = (ctx: BotContext): SantaStore => new SantaStore(ctx.deps.repo.db);
 /** Через какого бота пришло обновление (решение 157). */
 const viaOf = (ctx: BotContext): SantaVia => (ctx.santaBot ? "santa" : "vish");
+
+/**
+ * Ждём от человека ФИО или пожелания (решение 158). Ожидание — и в памяти (по
+ * нему другие разделы видят, что текст не для них), и в базе: перезапуск бота
+ * между вопросом и ответом больше не отправляет ответ в поиск.
+ */
+function expect(ctx: BotContext, kind: SantaInput): void {
+  setPending(ctx.deps, ctx.user.id, { kind: kind === "name" ? "santa-name" : "santa-wishes" }, PENDING_TTL);
+  store(ctx).setAwaiting(ctx.user.id, kind, PENDING_TTL);
+}
+
+function stopExpecting(ctx: BotContext): void {
+  clearPending(ctx.deps, ctx.user.id);
+  store(ctx).stopAwaiting(ctx.user.id);
+}
+
+/** Человек нажал кнопку меню или команду — ушёл из Санты: ждать перестаём (src/bot/index.ts, santaBot.ts). */
+export function stopSantaInput(deps: Pick<Deps, "repo">, userId: number): void {
+  new SantaStore(deps.repo.db).stopAwaiting(userId);
+}
+
+/**
+ * Чего ждёт Санта от этого текста. Своё ожидание в памяти у другого раздела
+ * (поиск преподавателя, обращение) важнее — текст ему. Памяти нет (бот
+ * перезапускался) — смотрим базу.
+ */
+function expected(ctx: BotContext): SantaInput | null {
+  const p = takePending(ctx.deps, ctx.user.id);
+  if (p?.kind === "santa-name") return "name";
+  if (p?.kind === "santa-wishes") return "wishes";
+  if (p) return null;
+  return store(ctx).awaiting(ctx.user.id);
+}
 const discussed = `обсуждается в <a href="${SANTA_CHAT_URL}">беседе по Тайному Санте</a>`;
 
 export function moneyLine(s: SantaStore): string {
@@ -190,7 +223,7 @@ export function knownName(ctx: BotContext): string | null {
 }
 
 async function askName(ctx: BotContext, again = false): Promise<void> {
-  setPending(ctx.deps, ctx.user.id, { kind: "santa-name" }, PENDING_TTL);
+  expect(ctx, "name");
   const text = again
     ? "Напиши своё ФИО:"
     : ["🆔 Напиши своё ФИО, чтобы каждый Санта мог понять, кто ты такой.", "", moneyLine(store(ctx)), "", placeLine(store(ctx))].join("\n");
@@ -198,7 +231,7 @@ async function askName(ctx: BotContext, again = false): Promise<void> {
 }
 
 async function askWishes(ctx: BotContext): Promise<void> {
-  setPending(ctx.deps, ctx.user.id, { kind: "santa-wishes" }, PENDING_TTL);
+  expect(ctx, "wishes");
   await show(
     ctx,
     ["А теперь подскажи своему Санте, как тебя порадовать.", "Напиши мне свои сокровенные мечты. Может, ты хочешь что-то особенное?", "", "Или просто напиши, что готов получить сюрприз 🎁"].join("\n"),
@@ -221,7 +254,7 @@ santaHandlers.hears(BTN.santa, openHome);
 
 santaHandlers.callbackQuery("sa:home", async (ctx) => {
   await ctx.answerCallbackQuery();
-  clearPending(ctx.deps, ctx.user.id);
+  stopExpecting(ctx);
   await openHome(ctx);
 });
 
@@ -291,7 +324,7 @@ santaHandlers.callbackQuery("sa:wish", async (ctx) => {
 });
 
 async function confirmWishes(ctx: BotContext, wishes: string): Promise<void> {
-  setPending(ctx.deps, ctx.user.id, { kind: "santa-wishes" }, PENDING_TTL);
+  expect(ctx, "wishes");
   await show(
     ctx,
     `Твои пожелания:\n\n${esc(wishes)}\n\nВсё верно? Если нет — просто напиши заново.`,
@@ -306,7 +339,7 @@ santaHandlers.callbackQuery("sa:w:ok", async (ctx) => {
     await ctx.answerCallbackQuery();
     return me ? askWishes(ctx) : askName(ctx);
   }
-  clearPending(ctx.deps, ctx.user.id);
+  stopExpecting(ctx);
   if (me.done) {
     await ctx.answerCallbackQuery({ text: "Обновил пожелания" });
     // Санта этого человека уже знает старые пожелания — сообщаем новые.
@@ -315,6 +348,7 @@ santaHandlers.callbackQuery("sa:w:ok", async (ctx) => {
     return openHome(ctx);
   }
   s.finish(ctx.user.id);
+  s.forgetInput(ctx.user.id);
   await ctx.answerCallbackQuery();
   await show(
     ctx,
@@ -332,16 +366,14 @@ santaHandlers.callbackQuery("sa:w:ok", async (ctx) => {
   );
 });
 
-/** ФИО и пожелания текстом — только пока бот их ждёт. */
-santaHandlers.on("message:text", async (ctx, next) => {
-  const p = takePending(ctx.deps, ctx.user.id);
-  if (p?.kind !== "santa-name" && p?.kind !== "santa-wishes") return next();
-  const text = p.kind === "santa-name" ? ctx.msg.text.trim().replace(/\s+/g, " ") : ctx.msg.text.trim();
+/** Принять ФИО или пожелания: и из текста, и с кнопки «🎅 Это для Санты» под поиском. */
+async function acceptInput(ctx: BotContext, kind: SantaInput, raw: string): Promise<void> {
   const s = store(ctx);
-  if (p.kind === "santa-name") {
+  if (kind === "name") {
+    const text = raw.trim().replace(/\s+/g, " ");
     if (text.length < 2 || text.length > NAME_MAX) return void (await ctx.reply(`ФИО — от 2 до ${NAME_MAX} символов. Напиши ещё раз:`));
     s.setName(ctx.user.id, text, viaOf(ctx));
-    setPending(ctx.deps, ctx.user.id, { kind: "santa-name" }, PENDING_TTL);
+    expect(ctx, "name");
     const done = s.player(ctx.user.id)?.done;
     await ctx.reply(`<b>${esc(text)}</b> — это твоё имя?\n\nМне запомнить тебя так? Если всё ок, смело жми «Да». Не нравится — просто напиши новое.`, {
       parse_mode: "HTML",
@@ -349,10 +381,45 @@ santaHandlers.on("message:text", async (ctx, next) => {
     });
     return;
   }
+  const text = raw.trim();
   if (!text || text.length > WISHES_MAX) return void (await ctx.reply(`Пожелания — до ${WISHES_MAX} символов. Напиши покороче:`));
   if (!s.player(ctx.user.id)) return askName(ctx);
   s.setWishes(ctx.user.id, text, viaOf(ctx));
   await confirmWishes(ctx, text);
+}
+
+/** ФИО и пожелания текстом — пока бот их ждёт (в памяти или, после перезапуска, в базе). */
+santaHandlers.on("message:text", async (ctx, next) => {
+  const kind = expected(ctx);
+  if (!kind) return next();
+  await acceptInput(ctx, kind, ctx.msg.text);
+});
+
+/**
+ * Подстраховка (решение 158): текст всё-таки ушёл в поиск, а Санта у человека
+ * не дописан — под результатом поиска кнопка «🎅 Это для Санты». Возвращает
+ * подпись кнопки или null; текст запоминается в базе до нажатия.
+ */
+export function santaRescueButton(ctx: BotContext, text: string): string | null {
+  if (ctx.santaBot) return null;
+  const s = store(ctx);
+  const kind = s.lastAsked(ctx.user.id);
+  if (!kind) return null;
+  const me = s.player(ctx.user.id);
+  // Регистрация закончена — пожелания меняют только кнопкой «✏️ Изменить пожелания».
+  if (me?.done) return null;
+  if (kind === "wishes" && !me) return null;
+  s.setDraft(ctx.user.id, text.slice(0, WISHES_MAX));
+  return kind === "name" ? "🎅 Это моё ФИО для Санты" : "🎅 Это пожелание для Санты";
+}
+
+santaHandlers.callbackQuery("sa:draft", async (ctx) => {
+  const s = store(ctx);
+  const kind = s.lastAsked(ctx.user.id);
+  const draft = s.draft(ctx.user.id);
+  await ctx.answerCallbackQuery();
+  if (!kind || !draft || s.player(ctx.user.id)?.done) return openHome(ctx);
+  await acceptInput(ctx, kind, draft);
 });
 
 // ---------- админ ----------

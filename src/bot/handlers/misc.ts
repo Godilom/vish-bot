@@ -2,6 +2,7 @@ import { Composer, InlineKeyboard } from "grammy";
 import { isPpaQuery, showPpa } from "./ppa.js";
 import type { BotContext } from "../context.js";
 import { clearPending, setPending, takePending } from "../context.js";
+import { santaRescueButton } from "../santa.js";
 import { BTN, btnRef, FIND_BTN, groupCb, groupLabel, groupPicker, isMenuText, btnLabels, menuFor, menuHint, panelRef } from "../keyboards.js";
 import { autoTeacherStart, nameAndPatronymic } from "../teacherMode.js";
 import { knownFirstName } from "../social.js";
@@ -493,6 +494,9 @@ export async function freeTextSearch(ctx: BotContext, text: string): Promise<voi
   const person = hits.onlyPeople ? clearHit(hits.people) : null;
   if (person) return void (await showPerson(ctx, person.ref, todayMsk(), { others: tiedWith(hits.people, person), self: person }));
   const kb = new InlineKeyboard(hits.kb.inline_keyboard.filter((row) => row.length).map((row) => [...row]));
+  // Ответ Санте ушёл в поиск (регистрация не дописана) — одна кнопка вернёт его Санте (решение 158).
+  const rescue = santaRescueButton(ctx, q);
+  if (rescue) kb.row().text(rescue, "sa:draft");
   if (ctx.deps.ask) {
     for (const [k, v] of freeTexts) if (Date.now() - v.at > FREE_TEXT_TTL_MS) freeTexts.delete(k);
     const seq = ++freeTextSeq;

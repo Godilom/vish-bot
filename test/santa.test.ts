@@ -418,3 +418,66 @@ describe("админ", () => {
     expect(s.santa.player(12)!.recipientId).toBeNull();
   });
 });
+
+describe("ответы Санте не уходят в поиск (решение 158)", () => {
+  /** Дойти до вопроса о пожеланиях. */
+  async function toWishes(s: Env, id: number): Promise<void> {
+    await s.bot.handleUpdate(text("/santa", id));
+    await s.bot.handleUpdate(press("sa:join", id));
+    await s.bot.handleUpdate(text("Леонид Дед", id));
+    await s.bot.handleUpdate(press("sa:name:ok", id));
+    expect(lastText(s)).toContain("как тебя порадовать");
+  }
+
+  it("бот перезапустился между вопросом и ответом — ответ всё равно пожелание, а не поиск", async () => {
+    const s = setup();
+    await toWishes(s, 7);
+    // Перезапуск: память процесса пуста, база осталась.
+    s.deps.pending.clear();
+    await s.bot.handleUpdate(text("Пива и чипсы", 7));
+    expect(lastText(s)).not.toContain("Не нашёл");
+    expect(lastText(s)).toContain("Пива и чипсы");
+    expect(lastText(s)).toContain("Всё верно?");
+    expect(s.santa.player(7)?.wishes).toBe("Пива и чипсы");
+    await s.bot.handleUpdate(press("sa:w:ok", 7));
+    expect(s.santa.player(7)?.done).toBe(true);
+    // Регистрация закончена — дальше текст снова поиск.
+    s.deps.pending.clear();
+    await s.bot.handleUpdate(text("носки", 7));
+    expect(lastText(s)).toContain("Не нашёл");
+    expect(JSON.stringify(s.calls.at(-1)!.payload.reply_markup ?? {})).not.toContain("sa:draft");
+  });
+
+  it("ушёл в меню, потом написал пожелание — поиск, но под ним «🎅 Это пожелание для Санты», и одно нажатие сохраняет", async () => {
+    const s = setup();
+    await toWishes(s, 7);
+    await s.bot.handleUpdate(text("🗂 Ещё", 7));
+    s.deps.pending.clear();
+    await s.bot.handleUpdate(text("Пива и чипсы", 7));
+    const miss = s.calls.filter((c) => c.method === "sendMessage").pop()!;
+    expect(String(miss.payload.text)).toContain("Не нашёл");
+    expect(JSON.stringify(miss.payload.reply_markup)).toContain("🎅 Это пожелание для Санты");
+    expect(s.santa.player(7)?.wishes).toBeNull();
+    await s.bot.handleUpdate(press("sa:draft", 7));
+    expect(s.santa.player(7)?.wishes).toBe("Пива и чипсы");
+    expect(lastText(s)).toContain("Всё верно?");
+  });
+
+  it("ФИО так же: спросили имя, ушёл в меню — под поиском «🎅 Это моё ФИО для Санты»", async () => {
+    const s = setup();
+    await s.bot.handleUpdate(text("/santa", 7));
+    await s.bot.handleUpdate(press("sa:join", 7));
+    await s.bot.handleUpdate(text("📅 Сегодня", 7));
+    await s.bot.handleUpdate(text("Пукин", 7));
+    expect(s.santa.player(7)).toBeNull();
+    expect(JSON.stringify(s.calls.filter((c) => c.method === "sendMessage").pop()!.payload.reply_markup)).toContain("🎅 Это моё ФИО для Санты");
+    await s.bot.handleUpdate(press("sa:draft", 7));
+    expect(s.santa.player(7)?.name).toBe("Пукин");
+  });
+
+  it("кто Санту не открывал — никакой кнопки под поиском", async () => {
+    const s = setup();
+    await s.bot.handleUpdate(text("носки", 7));
+    expect(JSON.stringify(s.calls.at(-1)!.payload.reply_markup ?? {})).not.toContain("sa:draft");
+  });
+});

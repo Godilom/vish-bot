@@ -29,7 +29,7 @@ import { groupChatHandlers } from "./handlers/groupChat.js";
 import { chatAdminHandlers } from "./handlers/chatAdmin.js";
 import { recSlotsHandlers } from "./handlers/recSlots.js";
 import { easterHandlers } from "./easter.js";
-import { santaHandlers } from "./santa.js";
+import { santaHandlers, stopSantaInput } from "./santa.js";
 import { isMaxChat, platformOf } from "../max/store.js";
 
 /** Колбэки панелей, которые считаются по кнопкам, а не одной строкой на панель. */
@@ -148,6 +148,8 @@ export function createBot(deps: Deps): Bot<BotContext> {
       const pending = takePending(deps, ctx.user.id);
       if (pending?.kind === "support" && pending.messageIds?.length) pending.parked = true;
       else if (pending && TEXT_PENDING.has(pending.kind)) clearPending(deps, ctx.user.id);
+      // Ожидание Санты живёт и в базе (переживает перезапуск) — снимаем и его.
+      stopSantaInput(deps, ctx.user.id);
     }
     await next();
   });
