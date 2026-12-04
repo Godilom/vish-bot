@@ -39,6 +39,7 @@ const MAX_COMMANDS = [
   { name: "settings", description: "Уведомления и напоминания" },
   { name: "help", description: "Что умеет бот" },
   { name: "support", description: "Написать админу" },
+  { name: "my", description: "Мой id в МАКС" },
 ];
 
 export interface MaxBridgeOptions {

@@ -96,7 +96,7 @@ const schema = z.object({
   SANTA_BOT_TOKEN: z.string().optional().transform((v) => (v && v.trim() ? v.trim() : undefined)),
   /**
    * Админы бота в МАКС — их id в МАКС (не Telegram): там им открыты /admin,
-   * /stats и остальные команды админа. Свой id в МАКС бот пишет по /myid.
+   * /stats и остальные команды админа. Свой id в МАКС бот пишет по /my (или /myid).
    */
   MAX_ADMIN_IDS: idList,
   /** VK service token (app "service key") for wall.get on VK sources. */

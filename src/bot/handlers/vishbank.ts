@@ -10,7 +10,7 @@
  *   /vb                         — состояние и подсказка
  *   /vb_open on|off             — открыть студентам / закрыть (оргкомитет видит всегда)
  *   /vb_import + строки         — «ФИО;группа;рейтинг[;баланс]», или файл .csv с подписью /vb_import
- *   /vb_staff 123456789 2       — оргкомитет 2 курса (0 — все курсы); /vb_staff_del 123456789
+ *   /vb_staff 123456789 2 [макс] — оргкомитет 2 курса (0 — все курсы); /vb_staff_del 123456789 [макс]
  *   /vb_item Блокнот;4;100;notebook — товар: название;цена;остаток[;фото]; /vb_item_del 3
  * В логах — только числа.
  */
@@ -55,7 +55,7 @@ const HELP = [
   "Кто есть в общей базе людей (файл «ФИО;телеграм;макс» на сервере), получает карту сам при первом открытии — ничего вносить не нужно.",
   "<code>/vb_open on</code> / <code>off</code> — открыть студентам или закрыть (оргкомитет видит всегда)",
   "<code>/vb_import</code> — <b>необязательно</b>: перенести баллы, набранные до ВИШБанка. Строки <code>ФИО;группа;рейтинг;баланс</code> или файл .csv с подписью /vb_import. Повтор безопасен",
-  "<code>/vb_staff 123456789 2</code> — кто подтверждает заявки 2 курса (id в Telegram; 0 — все курсы), <code>/vb_staff_del 123456789</code>",
+  "<code>/vb_staff 123456789 2</code> — кто подтверждает заявки 2 курса (id в Telegram, для МАКС допиши «макс»; 0 — все курсы; id — по /my), <code>/vb_staff_del 123456789</code>",
   `<code>/vb_item Блокнот;4;100;notebook</code> — товар в магазине: название;цена;сколько штук;фото (${VB_PHOTOS.join(", ")}), <code>/vb_item_del 3</code>`,
 ].join("\n");
 
@@ -117,18 +117,30 @@ adminOnly.on("message:document", async (ctx, next) => {
   }
 });
 
+/**
+ * «/vb_staff 123 2» — id в Telegram, «/vb_staff 123 2 макс» — id в МАКС (его
+ * человек видит по /my в МАКС). Внутри бота человек из МАКС — uid моста.
+ */
+function staffUid(ctx: BotContext, id: number, max: boolean): number | null {
+  return max ? ctx.deps.repo.knownMaxUid(id) : id;
+}
+const MAX_WORD = /^(?:max|макс)$/i;
+
 adminOnly.command("vb_staff", async (ctx) => {
   const bank = ctx.deps.vishbank;
-  const m = /^\s*(\d{5,20})\s+(\d)\s*$/.exec(String(ctx.match ?? ""));
-  if (!bank || !m) return void (await ctx.reply("<code>/vb_staff 123456789 2</code> — id человека в боте и курс (0 — все курсы). id видно в /whois или у человека в «⚙️ Настройки».", { parse_mode: "HTML" }));
-  bank.setStaff(Number(m[1]), Number(m[2]));
-  logger.info({ course: Number(m[2]) }, "вишбанк: оргкомитет");
-  await ctx.reply(`Записал в оргкомитет: ${m[1]}, ${Number(m[2]) ? `${m[2]} курс` : "все курсы"}. Экран «Оргкомитет» — кнопка 🗂 вверху ВИШБанка.`);
+  const m = /^\s*(\d{3,20})\s+(\d)(?:\s+(\S+))?\s*$/.exec(String(ctx.match ?? ""));
+  if (!bank || !m || (m[3] && !MAX_WORD.test(m[3]))) return void (await ctx.reply("<code>/vb_staff 123456789 2</code> — id в Telegram и курс (0 — все курсы).\n<code>/vb_staff 123456789 2 макс</code> — id в МАКС.\nСвой id человек узнаёт командой /my там, где пишет боту.", { parse_mode: "HTML" }));
+  const uid = staffUid(ctx, Number(m[1]), !!m[3]);
+  if (uid == null) return void (await ctx.reply("Этот человек ещё не писал боту в МАКС. Пусть напишет /start, потом повтори."));
+  bank.setStaff(uid, Number(m[2]));
+  logger.info({ course: Number(m[2]), max: !!m[3] }, "вишбанк: оргкомитет");
+  await ctx.reply(`Записал в оргкомитет: ${m[1]}${m[3] ? " (МАКС)" : ""}, ${Number(m[2]) ? `${m[2]} курс` : "все курсы"}. Экран «Оргкомитет» — кнопка 🗂 вверху ВИШБанка.`);
 });
 
 adminOnly.command("vb_staff_del", async (ctx) => {
-  const id = Number(String(ctx.match ?? "").trim());
-  const ok = !!ctx.deps.vishbank && Number.isInteger(id) && ctx.deps.vishbank.delStaff(id);
+  const m = /^\s*(\d{3,20})(?:\s+(\S+))?\s*$/.exec(String(ctx.match ?? ""));
+  const uid = m && (!m[2] || MAX_WORD.test(m[2])) ? staffUid(ctx, Number(m[1]), !!m[2]) : null;
+  const ok = !!ctx.deps.vishbank && uid != null && ctx.deps.vishbank.delStaff(uid);
   await ctx.reply(ok ? "Убрал из оргкомитета." : "Такого в оргкомитете нет.");
 });
 

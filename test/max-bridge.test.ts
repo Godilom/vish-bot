@@ -12,6 +12,7 @@ import type { LogicalGroup } from "../src/schedule/groups.js";
 import type { Occurrence } from "../src/schedule/model.js";
 import { todayMsk } from "../src/time.js";
 import { MaxBridge } from "../src/max/bridge.js";
+import { myIdText } from "../src/bot/handlers/misc.js";
 import { entitiesToHtml, markupToButtons, rewriteBotLinks } from "../src/max/format.js";
 import { isMaxChat, MAX_UID_BASE, MaxMessageStore } from "../src/max/store.js";
 import { toTelegramUpdate } from "../src/max/updates.js";
@@ -161,7 +162,7 @@ function setup(opts: { ask?: boolean; failEdits?: boolean; env?: Record<string, 
   const deps: Deps = { config, repo, service: service(), renderer: null, ask: opts.ask ? ({} as Deps["ask"]) : null, teachers: null, webinars: null, students: null, known: null, news: null, http: null, inline: false, botUsername: "vish_bot", pending: new Map(), startedAt: new Date(), max };
   const bot = createBot(deps);
   bot.botInfo = ME;
-  return { repo, calls, max, bot };
+  return { repo, calls, max, bot, deps };
 }
 
 /** Под каждым экраном в МАКС — одна кнопка «◀️ Меню». */
@@ -208,11 +209,35 @@ describe("МАКС: тот же бот", () => {
     expect(other.calls.some((c) => c.path === "/messages" && String(c.body?.text).includes("Статистика"))).toBe(false);
   });
 
-  it("/myid в МАКС — id в МАКС, а не uid моста", async () => {
+  it.each(["/myid", "/my"])("%s в МАКС — id в МАКС, а не uid моста", async (cmd) => {
     const { calls, max, bot } = setup();
-    await max.handle(bot, textFromMax("/myid"));
+    await max.handle(bot, textFromMax(cmd));
     const sent = calls.find((c) => c.path === "/messages" && c.method === "POST");
     expect(String(sent?.body?.text)).toContain("Твой id в МАКС: <code>5</code>");
+    expect(String(sent?.body?.text)).not.toContain(String(max.uid(5)));
+  });
+
+  it("/my в Telegram — id и ник для колонки «телеграм»; без ника — подсказка завести", () => {
+    expect(myIdText({ id: 42, username: "ivan_v" }, () => null)).toContain("Твой id в Telegram: <code>42</code>\nНик: @ivan_v");
+    expect(myIdText({ id: 42 }, () => null)).toContain("Ника в Telegram нет");
+    expect(myIdText({ id: MAX_UID_BASE + 3 }, () => null)).toContain("Не нашёл твой id в МАКС");
+  });
+
+  it("/vb_staff … макс — оргкомитет по id МАКС из /my, а не uid моста", async () => {
+    const { repo, calls, max, bot, deps } = setup({ env: { MAX_ADMIN_IDS: "5" } });
+    const staff: Array<[number, number]> = [];
+    const dels: number[] = [];
+    const bank = { setStaff: (u: number, c: number) => void staff.push([u, c]), delStaff: (u: number) => (dels.push(u), true) };
+    deps.vishbank = bank as unknown as Deps["vishbank"];
+    repo.touchUser(max.uid(5), null, "Админ");
+    const orgUid = max.uid(777);
+    await max.handle(bot, textFromMax("/vb_staff 777 2 макс"));
+    await max.handle(bot, textFromMax("/vb_staff 888 1 макс"));
+    await max.handle(bot, textFromMax("/vb_staff_del 777 макс"));
+    expect(staff).toEqual([[orgUid, 2]]);
+    expect(dels).toEqual([orgUid]);
+    const texts = calls.filter((c) => c.path === "/messages" && c.method === "POST").map((c) => String(c.body?.text));
+    expect(texts.some((t) => t.includes("ещё не писал боту в МАКС"))).toBe(true);
   });
 
   it("«📅 Сегодня» из МАКС — расписание дня с теми же кнопками, ответ уходит в МАКС", async () => {

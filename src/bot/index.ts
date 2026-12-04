@@ -251,6 +251,7 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
   common.push({ command: "support", description: "Министерство Жалоб: написать админу" });
   common.push({ command: "suggest", description: "Отправить новость медиа-ВИШ" });
   common.push({ command: "santa", description: "🎅 Тайный Санта ВИШ" });
+  common.push({ command: "my", description: "Мой id в Telegram" });
   common.push({ command: "soon", description: "Удалить мои данные и начать заново" });
   if (deps.config.POISK) common.push({ command: "poisk", description: "Где студент: глобальный поиск по ФИО" });
   await bot.api.setMyCommands(common);
