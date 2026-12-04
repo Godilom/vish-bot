@@ -158,11 +158,23 @@ export async function showFeatures(ctx: BotContext): Promise<void> {
 }
 miscHandlers.command("help", showFeatures);
 
-// Свой id — чтобы вписать себя в ADMIN_IDS (Telegram) или MAX_ADMIN_IDS (МАКС). Команда скрытая, в меню её нет.
-miscHandlers.command("myid", async (ctx) => {
+// Свой id в той соцсети, где человек пишет: /my (в меню команд) и старая /myid.
+// Нужен для ADMIN_IDS / MAX_ADMIN_IDS, колонок «телеграм» и «макс» в общей базе
+// людей (KNOWN_DB) и /vb_staff. В МАКС показываем настоящий id МАКС, а не uid моста.
+export function myIdText(from: { id: number; username?: string }, maxIdOf: (uid: number) => number | null): string {
+  if (isMaxChat(from.id)) {
+    const maxId = maxIdOf(from.id);
+    if (maxId == null) return "Не нашёл твой id в МАКС. Напиши /start и повтори /my.";
+    return `Твой id в МАКС: <code>${maxId}</code>\n\nНажми на число, чтобы скопировать. Его вписывают в колонку «макс» общей базы, в <code>/vb_staff … макс</code> и в <code>MAX_ADMIN_IDS</code>.`;
+  }
+  const nick = from.username
+    ? `Ник: @${esc(from.username)} — его вписывают в колонку «телеграм» общей базы.`
+    : "Ника в Telegram нет, а общая база узнаёт людей по нику: заведи его в настройках Telegram.";
+  return `Твой id в Telegram: <code>${from.id}</code>\n${nick}\n\nНажми на число, чтобы скопировать. id нужен для <code>/vb_staff</code> и <code>ADMIN_IDS</code>.`;
+}
+miscHandlers.command(["my", "myid"], async (ctx) => {
   if (ctx.chat?.type !== "private" || !ctx.from) return;
-  const maxId = isMaxChat(ctx.from.id) ? ctx.deps.repo.maxIdOf(ctx.from.id) : null;
-  await ctx.reply(maxId != null ? `Твой id в МАКС: <code>${maxId}</code> (для MAX_ADMIN_IDS).` : `Твой id в Telegram: <code>${ctx.from.id}</code> (для ADMIN_IDS).`, { parse_mode: "HTML" });
+  await ctx.reply(myIdText(ctx.from, (uid) => ctx.deps.repo.maxIdOf(uid)), { parse_mode: "HTML" });
 });
 miscHandlers.command("features", showFeatures);
 miscHandlers.hears([BTN.features, BTN.help], showFeatures);
