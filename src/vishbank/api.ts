@@ -15,7 +15,7 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
   const a = authVb(auth, String(body.initData ?? ""), String(body.platform ?? "tg"), now);
   if (!a.ok) return { status: a.status, json: { error: a.error } };
   if (!bank.canUse(a.uid)) return { status: 403, json: { error: "ВИШБанк скоро откроется — бот пришлёт весточку." } };
-  const v = { uid: a.uid };
+  const v = { uid: a.uid, fio: a.fio };
   const id = Number(body.id);
   try {
     const json = ((): Record<string, unknown> => {

@@ -86,12 +86,12 @@ describe("ВИШБанк: подпись Telegram и МАКС", () => {
   const deps = (known: Record<number, number> = {}) => ({ tgToken: TG, maxToken: MAX, maxUid: (id: number) => known[id] ?? null });
 
   it("Telegram — по токену Telegram", () => {
-    expect(authVb(deps(), sign(TG, 42), "tg", NOW)).toEqual({ ok: true, uid: 42, platform: "tg" });
+    expect(authVb(deps(), sign(TG, 42), "tg", NOW)).toEqual({ ok: true, uid: 42, platform: "tg", fio: null });
     expect(authVb(deps(), sign(MAX, 42), "tg", NOW)).toMatchObject({ ok: false, status: 401 });
   });
 
   it("МАКС — по токену МАКС и в uid моста; кто не писал боту — 403", () => {
-    expect(authVb(deps({ 77: MAX_UID_BASE + 5 }), sign(MAX, 77), "max", NOW)).toEqual({ ok: true, uid: MAX_UID_BASE + 5, platform: "max" });
+    expect(authVb(deps({ 77: MAX_UID_BASE + 5 }), sign(MAX, 77), "max", NOW)).toEqual({ ok: true, uid: MAX_UID_BASE + 5, platform: "max", fio: null });
     expect(authVb(deps(), sign(MAX, 77), "max", NOW)).toMatchObject({ ok: false, status: 403 });
     expect(authVb(deps({ 77: 1 }), sign(TG, 77), "max", NOW)).toMatchObject({ ok: false, status: 401 });
   });
@@ -270,5 +270,49 @@ describe("ВИШБанк: HTTP", () => {
     expect(page).toContain("st.max.ru/js/max-web-app.js");
     expect(page).toContain("telegram.org/js/telegram-web-app.js");
     expect(vbAsset("../config.ts")).toBeNull();
+  });
+});
+
+describe("ВИШБанк: вход по общей базе людей (решение 165)", () => {
+  it("known.csv: третья колонка МАКС — id или ник; строка без телеграма тоже годится", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { KnownPeople, normalizeMax } = await import("../src/students/known.js");
+    const dir = mkdtempSync(join(tmpdir(), "vb-known-"));
+    const file = join(dir, "known.csv");
+    writeFileSync(file, "ФИО;Телеграм;МАКС\nИванов Иван Иванович;ivan_tg;123456789\nПетрова Анна Сергеевна;;https://max.ru/anna.p\nСидоров Пётр Петрович;sidor_tg\nДвойник Один Раз;;555\nДвойник Два Раза;;555\n", "utf8");
+    const known = new KnownPeople(file);
+    expect(known.byUsername("ivan_tg")?.name).toBe("Иванов Иван Иванович");
+    expect(known.byMax(123456789)?.name).toBe("Иванов Иван Иванович");
+    expect(known.byMax(42, "Anna.P")?.name).toBe("Петрова Анна Сергеевна");
+    expect(known.byMax(555)).toBeNull();
+    expect(known.byMax(42, null)).toBeNull();
+    expect(normalizeMax("абв")).toBeNull();
+  });
+
+  it("человек из базы получает подтверждённую карту сразу; без группы в боте — группа из списка студентов", () => {
+    const { bank, user, store } = setup({ groupOfFio: (fio) => (fio.startsWith("Петрова") ? "виш-14-25" : null) });
+    bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, find);
+    user(42, "виш-12-25");
+    const s = bank.state({ uid: 42, fio: "иванов иван иванович" }) as { me: { linkState: string; balance: number } };
+    expect(s.me).toMatchObject({ linkState: "confirmed", balance: 10 });
+    // Нет в таблице премии и группы в боте нет — новый счёт в группе из списка студентов.
+    const p = bank.state({ uid: 43, fio: "Петрова Анна Сергеевна" }) as { me: { linkState: string; group: string; balance: number } };
+    expect(p.me).toMatchObject({ linkState: "confirmed", group: "ВИШ-14-25", balance: 0 });
+    // Чужую строку не забирает: тот же человек с другого аккаунта — обычный первый вход.
+    const other = bank.state({ uid: 44, fio: "Иванов Иван Иванович" }) as { me: unknown };
+    expect(other.me).toBeNull();
+    // Без ФИО из базы — как раньше, поиск себя.
+    expect((bank.state({ uid: 45 }) as { me: unknown }).me).toBeNull();
+    expect(store.allMembers()).toHaveLength(2);
+  });
+
+  it("подпись передаёт ник для поиска в базе; МАКС ищет по id МАКС", () => {
+    const seen: string[] = [];
+    const deps = { tgToken: TG, maxToken: MAX, maxUid: (id: number) => MAX_UID_BASE + id, whoIs: (p: "tg" | "max", u: { id: number }) => (seen.push(`${p}:${u.id}`), p === "max" ? "Иванов Иван Иванович" : null) };
+    expect(authVb(deps, sign(TG, 42), "tg", NOW)).toMatchObject({ ok: true, fio: null });
+    expect(authVb(deps, sign(MAX, 777), "max", NOW)).toMatchObject({ ok: true, uid: MAX_UID_BASE + 777, fio: "Иванов Иван Иванович" });
+    expect(seen).toEqual(["tg:42", "max:777"]);
   });
 });

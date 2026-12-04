@@ -46,11 +46,15 @@ export interface VbDeps {
   admins?: () => number[];
   /** Сообщение человеку от бота (HTML) с кнопкой «Открыть ВИШБанк». */
   notify?: (userId: number, html: string) => void;
+  /** Группа по ФИО из списка студентов (POISK_DB), если в боте человек группу не выбрал. */
+  groupOfFio?: (fio: string) => string | null;
   now?: () => number;
 }
 
 export interface Viewer {
   uid: number;
+  /** ФИО из общей базы людей (KNOWN_DB), если человек там есть. */
+  fio?: string | null;
 }
 
 type Json = Record<string, unknown>;
@@ -122,7 +126,12 @@ export class VishBank {
 
   /** Всё для экранов студента одним ответом. */
   state(v: Viewer): Json {
-    const m = this.d.store.memberByUser(v.uid);
+    let m = this.d.store.memberByUser(v.uid) ?? this.autoLink(v);
+    // Нашёл себя сам и ждёт оргкомитет, а в базе людей то же ФИО — подтверждать нечего.
+    if (m && m.linkState === "pending" && v.fio && normName(v.fio) === normName(m.fio)) {
+      this.d.store.setLink(m.id, v.uid, "confirmed");
+      m = this.d.store.member(m.id);
+    }
     const common = {
       levels: LEVELS,
       categories: CATEGORIES,
@@ -198,6 +207,34 @@ export class VishBank {
   }
 
   // ---------- первый вход ----------
+
+  /**
+   * Счёт сам, без поиска и подтверждения (решение 165): ФИО берём из общей
+   * базы «ФИО = телеграм = макс», которая лежит только на сервере. Строка из
+   * таблицы премии с тем же ФИО — её; нет — новый счёт с нулём. Группа — из
+   * настроек бота, иначе из списка студентов; без группы ищем ФИО по всем
+   * группам, но только если совпадение одно. Чужую строку не забираем.
+   */
+  private autoLink(v: Viewer): Member | null {
+    const fio = v.fio ? cleanFio(v.fio) : null;
+    if (!fio) return null;
+    const key = normName(fio);
+    const g = this.d.userGroup(v.uid) ?? this.d.groupOfFio?.(fio) ?? null;
+    let m: Member | null = null;
+    if (g) m = this.d.store.findMember(fio, g);
+    else {
+      const same = this.d.store.allMembers().filter((x) => normName(x.fio) === key);
+      if (same.length === 1) m = same[0]!;
+    }
+    if (m && m.userId !== null && m.userId !== v.uid) return null;
+    if (!m) {
+      if (!g || !this.group(g)) return null;
+      m = this.d.store.addMember(fio, g);
+    }
+    this.d.store.setLink(m.id, v.uid, "confirmed");
+    logger.info({ member: m.id }, "вишбанк: счёт привязан по базе людей");
+    return this.d.store.member(m.id);
+  }
 
   /** Поиск себя в списке премии своей группы по началу фамилии. */
   find(v: Viewer, surname: string): Json {

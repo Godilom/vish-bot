@@ -21,7 +21,7 @@ import { buildIcs } from "../schedule/ics.js";
 import { quorumSnapshot } from "./quorum.js";
 import type { VishBank } from "../vishbank/service.js";
 import { vbApi } from "../vishbank/api.js";
-import { authVb } from "../vishbank/auth.js";
+import { authVb, type VbAuthDeps } from "../vishbank/auth.js";
 import { vbAsset } from "../vishbank/assets.js";
 import { logger } from "../logger.js";
 
@@ -64,6 +64,8 @@ export interface HttpDeps {
   calendarPush?: CalendarPush | null;
   /** ВИШБанк (решение 164): мини-приложение /vb в Telegram и МАКС. */
   vishbank?: VishBank | null;
+  /** ФИО открывшего ВИШБанк из общей базы людей (KNOWN_DB), решение 165. */
+  vbWhoIs?: VbAuthDeps["whoIs"];
   /** Токен бота МАКС — проверка подписи мини-приложения, открытого в МАКС. */
   maxBotToken?: string;
 }
@@ -397,7 +399,7 @@ export function createHttpServer(deps: HttpDeps): Server {
     if (!bank) return reply(404, { error: "ВИШБанк выключен" });
     try {
       const body = JSON.parse((await readBody(req, 32 * 1024)).toString("utf8") || "{}") as Record<string, unknown>;
-      const auth = { tgToken: deps.botToken, maxToken: deps.maxBotToken, maxUid: (id: number) => deps.repo.knownMaxUid(id) };
+      const auth = { tgToken: deps.botToken, maxToken: deps.maxBotToken, maxUid: (id: number) => deps.repo.knownMaxUid(id), whoIs: deps.vbWhoIs };
       const a = authVb(auth, String(body.initData ?? ""), String(body.platform ?? "tg"));
       if (!a.ok) return reply(a.status, { error: a.error });
       const now = Date.now();

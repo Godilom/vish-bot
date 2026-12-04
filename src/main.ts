@@ -20,6 +20,8 @@ import type { Deps } from "./bot/context.js";
 import { createHttpServer } from "./http/server.js";
 import { PUBLIC_URL_CHECK_MS, PublicUrl } from "./http/publicUrl.js";
 import { StudentDirectory } from "./students/directory.js";
+import { findGroup } from "./schedule/groups.js";
+import { normName } from "./text/match.js";
 import { KnownPeople } from "./students/known.js";
 import { resolveStudentGroup, whereNowText } from "./students/locate.js";
 import { filterSubgroup } from "./schedule/format.js";
@@ -141,6 +143,8 @@ async function main(): Promise<void> {
   // ВИШБанк (решение 164): кошелёк премии «ВИШенка», мини-приложение в Telegram и МАКС.
   // Уведомления — через бота (deps.mainApi появится после bot.init); в МАКС их доставит мост.
   let vbDeps: Deps | null = null;
+  let vbDir: StudentDirectory | null = students;
+  const vbStudents = (): StudentDirectory => (vbDir ??= new StudentDirectory(config.POISK_DB));
   const vishbank = new VishBank({
     store: new VbStore(db),
     groups: () => service.groups(),
@@ -150,6 +154,14 @@ async function main(): Promise<void> {
     isOpen: () => vbIsOpen(repo),
     transfers: config.VB_TRANSFERS,
     transferMonthLimit: config.VB_TRANSFER_LIMIT,
+    // Группа по ФИО — из списка студентов, даже если поиск студентов (POISK) выключен.
+    groupOfFio: (fio) => {
+      const hits = vbStudents().search(fio, 5).filter((h) => !h.fuzzy && normName(h.student.name) === normName(fio));
+      const titles = [...new Set(hits.map((h) => h.student.groupTitle))];
+      if (titles.length !== 1) return null;
+      const found = findGroup(service.groups(), titles[0]!);
+      return found.length === 1 ? found[0]!.key : null;
+    },
     notify: (uid, html) => {
       const api = vbDeps?.mainApi;
       if (!api || !vbDeps) return;
@@ -212,6 +224,7 @@ async function main(): Promise<void> {
           contactEmail: config.CONTACT_EMAIL,
           calendarPush,
           vishbank,
+          vbWhoIs: (platform, user) => (platform === "max" ? known.byMax(user.id, user.username) : known.byUsername(user.username))?.name ?? null,
           maxBotToken: config.MAX_BOT_TOKEN,
           // Слайды приходят с отдельного сервера записи; рассылку делает бот.
           onSlides: (deck) => void notifier.sendSlideDeck(deck).catch((err: unknown) => logger.warn({ err: String(err) }, "рассылка слайдов не удалась")),
