@@ -316,3 +316,24 @@ describe("ВИШБанк: вход по общей базе людей (реше
     expect(seen).toEqual(["tg:42", "max:777"]);
   });
 });
+
+describe("ВИШБанк: колокольчик", () => {
+  it("начисления, отказы и выдача — в уведомлениях; свои действия — нет; «прочитано» сбрасывает счётчик", () => {
+    const { bank, user, store } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, find);
+    user(42, "виш-12-25");
+    const m = store.allMembers()[0]!;
+    bank.link({ uid: 42 }, m.id);
+    bank.confirmLink({ uid: 1 }, m.id, true);
+    const c = bank.claim({ uid: 42 }, { title: "Хакатон", date: "2026-12-03", category: "vish", level: "chuvsu" }) as { id: number };
+    bank.rejectClaim({ uid: 1 }, c.id, "нет оригинала");
+    store.upsertItem("Блокнот", 4, 5, "notebook");
+    const o = bank.order({ uid: 42 }, store.items()[0]!.id) as { order: { code: string } };
+    bank.issue({ uid: 1 }, o.order.code);
+    const s = bank.state({ uid: 42 }) as { notices: Array<{ kind: string }>; unseen: number };
+    expect(s.notices.map((n) => n.kind).sort()).toEqual(["earn", "issued", "rejected"]);
+    expect(s.unseen).toBe(3);
+    bank.seen({ uid: 42 });
+    expect((bank.state({ uid: 42 }) as { unseen: number }).unseen).toBe(0);
+  });
+});

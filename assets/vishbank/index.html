@@ -13,62 +13,89 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--page:#f7f3f4;--surface:#fff;--sunken:#f2ecee;--track:#ede4e7;--line:#eee3e7;--ink:#22161b;--muted:#6b5a60;--nav:#75636a;--c300:#f0246c;--c500:#c8195a;--c700:#8e1838;--c100:#fde8ef;--mist:#ffd3e0;--leaf:#3f6b1f;--leaf100:#e6eedc;--err:#b3261e;--shadow:0 14px 30px rgba(142,24,56,.28)}
+:root{--page:#f7f3f4;--surface:#fff;--sunken:#f2ecee;--track:#ede4e7;--line:#eee3e7;--ink:#22161b;--muted:#6b5a60;--nav:#75636a;--c300:#f0246c;--c500:#c8195a;--c600:#d81b60;--c700:#8e1838;--c100:#fde8ef;--mist:#ffd3e0;--leaf:#3f6b1f;--leaf100:#e6eedc;--err:#b3261e;--shadow:0 14px 30px rgba(142,24,56,.28)}
 html.dark{--page:#170f12;--surface:#24191d;--sunken:#2e2126;--track:#3a2a30;--line:#33252a;--ink:#f6edf0;--muted:#b9a5ac;--nav:#a8949b;--c100:#3d1a27;--leaf:#9ccc7a;--leaf100:#24301c;--shadow:0 14px 30px rgba(0,0,0,.45)}
+html.dark svg [stroke="#8E1838"],html.dark svg[stroke="#8E1838"]{stroke:#f7a8c4}
+html.dark svg [fill="#8E1838"]{fill:#f7a8c4}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--page);color:var(--ink);font:400 15px/1.45 Montserrat,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:96px;min-height:100vh}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 input,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;width:100%;outline:none}
 input:focus,textarea:focus{border-color:var(--c500)}
-h1{font-size:24px;font-weight:800;line-height:1.2}
+svg{display:block;flex:none}
+h1{font-size:26px;font-weight:800;line-height:1.2}
 h2{font-size:17px;font-weight:800;margin:0 4px 9px}
 .wrap{max-width:480px;margin:0 auto;padding:0 16px}
-.top{display:flex;align-items:center;justify-content:space-between;height:56px;padding-top:8px}
+.top{display:flex;align-items:center;justify-content:space-between;min-height:64px;padding:10px 4px 0}
 .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px}
-.round{width:44px;height:44px;border-radius:22px;background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:20px}
-.stories{display:flex;gap:14px;padding:8px 0 0;overflow-x:auto;scrollbar-width:none}
+.brand svg{width:30px;height:30px}
+.round{position:relative;width:44px;height:44px;border-radius:22px;background:var(--surface);display:flex;align-items:center;justify-content:center;color:var(--ink)}
+.round svg{width:22px;height:22px}
+.round .badge{position:absolute;top:9px;right:10px;width:9px;height:9px;border-radius:3px;background:var(--c300);border:1.5px solid var(--surface)}
+.stories{display:flex;gap:14px;padding:6px 0 0;overflow-x:auto;scrollbar-width:none}
 .story{display:flex;flex-direction:column;align-items:center;gap:5px;width:70px;flex:none;font-size:11.5px;line-height:1.15;text-align:center}
 .story .ring{width:64px;height:64px;border-radius:20px;padding:3px;background:linear-gradient(135deg,var(--c300),#b0283a);display:flex}
+.story .ring.quiet{background:var(--track)}
 .story .in{flex:1;border-radius:17px;border:2px solid var(--page);background:var(--c100);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;color:var(--c500);overflow:hidden}
 .story .in img{width:100%;height:100%;object-fit:cover}
-.card{display:block;margin-top:12px;min-height:206px;border-radius:24px;background:linear-gradient(140deg,#c8195a 0%,#8e1838 100%);color:#fff;position:relative;overflow:hidden;padding:18px 20px;box-shadow:var(--shadow);text-align:left;width:100%}
-.card .deco1{position:absolute;right:-54px;top:-70px;width:210px;height:210px;border-radius:105px;background:rgba(255,255,255,.09)}
-.card .deco2{position:absolute;top:0;bottom:0;left:46%;width:120px;background:rgba(255,255,255,.06);transform:skewX(-24deg)}
-.card .deco3{position:absolute;right:30px;bottom:-90px;width:170px;height:170px;border-radius:85px;background:rgba(240,36,108,.35)}
-.card .row{position:relative;display:flex;justify-content:space-between;align-items:center}
-.card .lbl{font-weight:600;font-size:13px;letter-spacing:.4px}
-.card .sum{position:relative;display:flex;align-items:baseline;gap:10px;margin-top:16px}
+.story .in svg{width:26px;height:26px}
+.story .in.dark{background:#8e1838}
+.story .in.plain{background:var(--surface)}
+.card{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;margin-top:14px;height:188px;border-radius:24px;background:linear-gradient(140deg,#c8195a 0%,#8e1838 100%);color:#fff;position:relative;overflow:hidden;padding:18px 20px;box-shadow:var(--shadow);text-align:left;width:100%}
+.card.big{height:212px;border-radius:26px;margin-top:6px}
+.card .deco1{position:absolute;right:-40px;top:-56px;width:200px;height:200px;border-radius:100px;background:rgba(255,255,255,.10)}
+.card .deco2{position:absolute;top:0;bottom:0;left:48%;width:110px;background:rgba(255,255,255,.05);transform:skewX(-22deg)}
+.card .deco3{position:absolute;left:44%;bottom:-120px;width:180px;height:180px;border-radius:90px;background:rgba(240,36,108,.30)}
+.card .row{position:relative;display:flex;justify-content:space-between;align-items:center;height:28px}
+.card .lbl{font-weight:600;font-size:13px;letter-spacing:.3px}
+.card .row img{width:28px;height:28px}
+.card.big .row img{width:34px;height:34px}
+.card .sum{position:relative;display:flex;align-items:baseline;gap:10px;margin-top:14px}
 .card .big{font-weight:800;font-size:46px;line-height:1}
 .card .unit{font-size:17px;font-weight:600}
-.card .sub{position:relative;font-size:13.5px;margin-top:6px}
-.card .foot{position:absolute;left:20px;right:20px;bottom:16px;display:flex;justify-content:space-between;align-items:center;font-size:13.5px}
-.chip{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.16);padding:5px 10px;border-radius:12px}
-.burn{display:flex;align-items:center;gap:6px;margin:9px 4px 0;font-size:13px;color:var(--muted)}
+.card .sub{position:relative;display:block;font-size:13.5px;margin-top:4px;opacity:.95}
+.card .foot{position:absolute;left:20px;right:20px;bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13.5px}
+.card .no{font-weight:500;font-size:17px;letter-spacing:2px}
+.card .till{text-align:right;font-size:11px;line-height:1.25;opacity:.9}
+.card .till b{display:block;font-size:13px;font-weight:700}
+.chip{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.16);padding:5px 10px;border-radius:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.chip svg{width:14px;height:14px}
+.dots{white-space:nowrap;letter-spacing:.5px}
+.burn{display:flex;align-items:center;gap:6px;margin:10px 6px 0;font-size:13px;color:var(--muted)}
+.burn svg{width:14px;height:14px}
 .actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
-.act{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;font-weight:500}
-.act .ic{width:52px;height:52px;border-radius:18px;background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:22px}
+.act{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13.5px;font-weight:500}
+.act .ic{width:52px;height:52px;border-radius:18px;background:var(--surface);display:flex;align-items:center;justify-content:center}
+.act .ic svg{width:26px;height:26px}
 .act[disabled]{opacity:.45}
-section{margin-top:18px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
+.tile{height:64px;border-radius:18px;background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13px;font-weight:500}
+.tile svg{width:22px;height:22px}
+.tile[disabled]{opacity:.45}
+section{margin-top:20px}
 .scale{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .scale div{background:var(--surface);border-radius:16px;padding:10px 4px;display:flex;flex-direction:column;align-items:center;gap:3px}
 .scale b{font-weight:800;font-size:17px;color:var(--c500)}
 .scale span{font-size:11px;color:var(--muted)}
-.list{background:var(--surface);border-radius:20px;padding:2px 14px}
-.li{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 0;border-top:1px solid var(--sunken)}
-.li:first-child{border-top:0}
-.li .dot{width:38px;height:38px;border-radius:19px;background:var(--sunken);display:flex;align-items:center;justify-content:center;flex:none;font-size:17px}
-.li .dot.ok{background:var(--c100)}
+.list{background:var(--surface);border-radius:20px;padding:0 14px}
+.li{display:flex;align-items:center;gap:12px;min-height:58px;padding:9px 0;width:100%;text-align:left}
+.li + .li{background:linear-gradient(var(--sunken),var(--sunken)) 50px 0/calc(100% - 50px) 1px no-repeat}
+.li .dot{width:38px;height:38px;border-radius:19px;background:var(--c100);display:flex;align-items:center;justify-content:center;flex:none;font-size:15px;font-weight:700;color:var(--c500);overflow:hidden}
+.li .dot svg{width:20px;height:20px}
+.li .dot img{width:100%;height:100%;object-fit:cover}
+.li .dot.grey{background:var(--sunken);color:var(--muted)}
 .li .tx{flex:1;min-width:0;display:flex;flex-direction:column}
-.li .t{font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis}
-.li .s{font-size:12.5px;color:var(--muted)}
+.li .t{font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.li .s{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 .li .v{font-size:15px;font-weight:600;white-space:nowrap}
+.li .new{width:8px;height:8px;border-radius:4px;background:var(--c300);flex:none}
 .plus{color:var(--leaf)}.minus{color:var(--ink)}.wait{color:var(--muted)}
-.head{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 6px}
+.head{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 8px}
 .head h2{margin:0}
 .link{color:var(--c500);font-size:14px;font-weight:500}
 .nav[hidden]{display:none}
 .nav{position:fixed;left:0;right:0;bottom:0;height:78px;background:var(--surface);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding-bottom:14px;z-index:5}
-.nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--nav);font-size:11.5px;font-weight:500}
+.nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--nav);font-size:11.5px;font-weight:500}
 .nav button.on{color:var(--c500);font-weight:600}
 .nav svg{width:24px;height:24px}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;height:54px;border-radius:18px;background:var(--c500);color:#fff;font-weight:600;font-size:17px}
@@ -78,8 +105,11 @@ section{margin-top:18px}
 .pills{display:flex;flex-wrap:wrap;gap:8px}
 .pill{padding:9px 14px;border-radius:999px;background:var(--surface);font-size:14px;font-weight:500;border:1.5px solid transparent}
 .pill.on{border-color:var(--c500);color:var(--c500);background:var(--c100)}
-.seg{display:flex;background:var(--sunken);border-radius:14px;padding:3px;gap:3px}
-.seg button{flex:1;height:36px;border-radius:11px;font-size:14px;font-weight:500;color:var(--muted)}
+.filters{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px}
+.filters button{flex:none;height:36px;padding:0 14px;border-radius:18px;background:var(--surface);font-size:14px;font-weight:500}
+.filters button.on{background:var(--ink);color:var(--page)}
+.seg{display:flex;background:var(--track);border-radius:14px;padding:3px;gap:3px}
+.seg button{flex:1;height:34px;border-radius:11px;font-size:14px;font-weight:500;color:var(--muted);padding:0 12px;white-space:nowrap}
 .seg button.on{background:var(--surface);color:var(--ink);font-weight:600}
 .note{font-size:13px;color:var(--muted);margin:12px 4px 0}
 .box{background:var(--surface);border-radius:20px;padding:16px}
@@ -87,40 +117,69 @@ section{margin-top:18px}
 .field label{font-size:13px;color:var(--muted);margin-left:4px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .item{background:var(--surface);border-radius:20px;overflow:hidden;display:flex;flex-direction:column}
-.item img,.item .ph{width:100%;aspect-ratio:1/1;object-fit:cover;background:var(--c100);display:flex;align-items:center;justify-content:center;font-size:40px}
-.item .b{padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px}
-.item .n{display:flex;justify-content:space-between;font-weight:600;font-size:15px}
-.item .n span{font-weight:400;font-size:12.5px;color:var(--muted)}
-.item .go{height:36px;border-radius:12px;background:var(--c500);color:#fff;font-size:13.5px;font-weight:600}
-.item .go.no{background:var(--sunken);color:var(--muted)}
-.goal{background:var(--surface);border-radius:20px;padding:14px 16px;margin-top:12px}
+.item img,.item .ph{width:100%;height:104px;object-fit:cover;background:var(--c100);display:flex;align-items:center;justify-content:center}
+.item .ph svg{width:36px;height:36px}
+.item .b{padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px}
+.item .n{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-weight:600;font-size:15px}
+.item .n b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .n span{font-weight:400;font-size:12px;color:var(--muted);white-space:nowrap}
+.item .n span.low{color:var(--c500);font-weight:700}
+.item .go{height:36px;border-radius:12px;background:var(--c600);color:#fff;font-size:14px;font-weight:600}
+.item .go.no{background:var(--sunken);color:var(--muted);font-weight:500}
+.balchip{display:flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:17px;background:var(--surface);font-weight:700;font-size:15px}
+.balchip svg{width:18px;height:18px}
+.goal{display:flex;align-items:center;gap:12px;background:var(--surface);border-radius:20px;padding:12px 14px;margin-top:4px}
+.goal img,.goal .ph{width:48px;height:48px;border-radius:12px;object-fit:cover;background:var(--c100);flex:none}
+.goal .g{flex:1;min-width:0}
+.goal .gt{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.goal .gt b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.goal .gt span{color:var(--muted);white-space:nowrap}
 .bar{height:8px;border-radius:4px;background:var(--track);margin-top:8px;overflow:hidden}
-.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--c300),var(--c500));border-radius:4px}
-.place{background:linear-gradient(140deg,#c8195a 0%,#8e1838 100%);color:#fff;border-radius:24px;padding:18px 20px;margin-top:12px;box-shadow:var(--shadow)}
-.place .n{font-weight:800;font-size:44px;line-height:1}
-.rank{display:flex;align-items:center;gap:12px;height:52px;border-top:1px solid var(--sunken)}
+.bar i{display:block;height:100%;background:var(--c300);border-radius:4px}
+.place{position:relative;overflow:hidden;background:#8e1838;color:#fff;border-radius:24px;padding:18px 20px;margin-top:4px}
+.place .deco{position:absolute;right:-40px;top:-40px;width:170px;height:170px;border-radius:85px;background:rgba(240,36,108,.35)}
+.place .pr{position:relative;display:flex;justify-content:space-between;align-items:flex-start}
+.place .n{font-weight:800;font-size:40px;line-height:1.1}
+.place .r{text-align:right;font-size:14px;margin-top:18px}
+.place .r b{display:block;font-size:26px;font-weight:800;line-height:1.1}
+.place .bar{position:relative;background:rgba(255,255,255,.22);margin-top:12px}
+.place .bar i{background:var(--mist)}
+.place .hint{position:relative;font-size:13.5px;margin-top:8px}
+.rank{display:flex;align-items:center;gap:12px;height:45px;border-top:1px solid var(--sunken)}
 .rank:first-child{border-top:0}
-.rank .p{width:28px;font-weight:800;color:var(--c500);text-align:center}
+.rank .p{width:24px;font-weight:700;color:var(--muted)}
+.rank .p.top{color:var(--c500)}
 .rank .w{flex:1;min-width:0;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rank.me{font-weight:700}
-.noms{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-.noms div{background:var(--surface);border-radius:16px;padding:12px}
-.noms b{display:block;font-size:14px}
-.noms span{font-size:12px;color:var(--muted)}
+.rank b{font-weight:700}
+.rank.me{background:var(--c100);margin:0 -14px;padding:0 14px;border-top-color:transparent;font-weight:700}
+.rank.me:last-child{border-radius:0 0 20px 20px}
+.rank.me .p{color:var(--c500)}
+.noms{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px}
+.noms div{flex:none;width:140px;min-height:120px;background:var(--surface);border-radius:18px;padding:12px}
+.noms svg{width:26px;height:26px;margin-bottom:8px}
+.noms b{display:block;font-size:14px;line-height:1.2}
+.noms span{display:block;font-size:12px;color:var(--muted);margin-top:6px;line-height:1.25}
+.rowlink{display:flex;align-items:center;justify-content:space-between;width:100%;height:48px;padding:0 14px 0 16px;border-radius:16px;background:var(--surface);font-size:15px;margin-top:16px;color:var(--ink)}
+.rowlink svg{width:20px;height:20px;color:var(--muted)}
 .code{display:flex;gap:10px;justify-content:center;margin:16px 0}
 .code span{width:56px;height:68px;border-radius:16px;background:var(--surface);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:28px;color:var(--c500)}
 .center{text-align:center}
 .done{display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:40px;text-align:center}
-.done .ok{width:84px;height:84px;border-radius:42px;background:var(--c100);display:flex;align-items:center;justify-content:center;font-size:40px}
-.rows{background:var(--surface);border-radius:20px;padding:4px 16px}
-.rows div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--sunken);font-size:14.5px}
+.done .ok{width:84px;height:84px;border-radius:42px;background:var(--c100);display:flex;align-items:center;justify-content:center}
+.done .ok svg{width:44px;height:44px}
+.rows{background:var(--surface);border-radius:20px;padding:2px 16px}
+.rows div{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:49px;padding:10px 0;border-top:1px solid var(--sunken);font-size:15px}
 .rows div:first-child{border-top:0}
 .rows span:first-child{color:var(--muted)}
-.rows span:last-child{text-align:right;font-weight:500}
+.rows span:last-child{text-align:right;font-weight:600}
+.rows span.status{display:inline-flex;align-items:center;gap:7px;color:var(--leaf)}
+.status::before{content:"";width:8px;height:8px;border-radius:4px;background:currentColor}
+.rows span.status.wait{color:var(--muted)}
 .screen{display:none;padding-top:4px}
 .screen.on{display:block}
-.bar-top{display:flex;align-items:center;gap:8px;height:52px}
-.bar-top .back{width:40px;height:40px;border-radius:20px;display:flex;align-items:center;justify-content:center;font-size:22px;background:var(--surface)}
+.bar-top{display:flex;align-items:center;gap:6px;height:56px}
+.bar-top .back{width:40px;height:40px;margin-left:-8px;display:flex;align-items:center;justify-content:center;color:var(--ink)}
+.bar-top .back svg{width:24px;height:24px}
 .bar-top h1{font-size:19px}
 .toast{position:fixed;left:16px;right:16px;bottom:96px;background:var(--ink);color:var(--page);padding:12px 16px;border-radius:14px;font-size:14px;z-index:20;opacity:0;transform:translateY(10px);transition:.2s;pointer-events:none;max-width:448px;margin:0 auto}
 .toast.on{opacity:1;transform:none}
@@ -128,12 +187,20 @@ section{margin-top:18px}
 .sheet.on{display:flex}
 .sheet .in{background:var(--page);border-radius:24px 24px 0 0;padding:20px 16px 32px;width:100%;max-width:480px;margin:0 auto;max-height:85vh;overflow:auto}
 .empty{padding:20px 4px;color:var(--muted);font-size:14px;text-align:center}
-.split{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center}
-.split .tot{font-weight:800;font-size:40px;line-height:1;text-align:center}
-.split .tot small{display:block;font-size:12px;font-weight:500;color:var(--muted)}
-.kv{display:flex;justify-content:space-between;font-size:13.5px;padding:3px 0}
-.kv span:last-child{font-weight:600}
-.month{font-size:12.5px;font-weight:600;color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin:14px 4px 6px}
+.sum-card{display:flex;align-items:center;gap:16px;background:var(--surface);border-radius:20px;padding:16px;margin-top:14px}
+.donut{position:relative;width:96px;height:96px;flex:none}
+.donut svg{width:96px;height:96px;transform:rotate(-90deg)}
+.donut .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.donut b{font-size:20px;font-weight:800;line-height:1}
+.donut small{font-size:9.5px;color:var(--muted);margin-top:2px}
+.legend{flex:1;min-width:0}
+.legend .kv{display:flex;align-items:center;gap:8px;font-size:13.5px;padding:2.5px 0}
+.legend .kv i{width:10px;height:10px;border-radius:2px;flex:none}
+.legend .kv span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.legend .kv b{font-weight:700}
+.legend .spent{border-top:1px solid var(--sunken);margin-top:6px;padding-top:7px;color:var(--muted)}
+.legend .spent b{color:var(--ink)}
+.month{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin:18px 4px 8px}
 .loading{padding:80px 20px;text-align:center;color:var(--muted)}
 .err{color:var(--err);font-size:13.5px;margin:10px 4px 0;min-height:1em}
 </style>
@@ -141,10 +208,10 @@ section{margin-top:18px}
 <body>
 <div id="app" class="wrap"><div class="loading">Загружаю ВИШБанк…</div></div>
 <nav class="nav" id="nav" hidden>
-  <button data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Главная</button>
-  <button data-tab="shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>Магазин</button>
-  <button data-tab="rating"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>Рейтинг</button>
-  <button data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>История</button>
+  <button data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Главная</button>
+  <button data-tab="shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M5 8h14l-1 12H6z"></path><path d="M9 8V6a3 3 0 0 1 6 0v2"></path></svg>Магазин</button>
+  <button data-tab="rating"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"></path><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"></path></svg>Рейтинг</button>
+  <button data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M4 6h16"></path><path d="M4 12h16M4 18h10"></path></svg>История</button>
 </nav>
 <div class="toast" id="toast"></div>
 <div class="sheet" id="sheet"><div class="in" id="sheetIn"></div></div>
@@ -257,6 +324,7 @@ section{margin-top:18px}
     reload(function () {
       if (["home", "shop", "rating", "history"].indexOf(start) >= 0) tab = start;
       else if (start === "staff" && S.staff) stack = [{ s: "staff" }];
+      else if (start === "notices" && S.me) stack = [{ s: "notices" }];
       else if (["claim", "card", "earn"].indexOf(start) >= 0 || (start === "transfer" && S.transfers.enabled)) stack = [{ s: start }];
     });
   }
@@ -270,102 +338,160 @@ section{margin-top:18px}
     nav.hidden = !!top;
     nav.querySelectorAll("button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === tab); });
     var v;
-    if (top) v = ({ card: cardScreen, claim: claimScreen, transfer: transferScreen, transferDone: transferDone, orderDone: orderDone, staff: staffScreen, earn: earnScreen })[top.s](top.a);
+    if (top) v = ({ card: cardScreen, claim: claimScreen, transfer: transferScreen, transferDone: transferDone, orderDone: orderDone, staff: staffScreen, earn: earnScreen, notices: noticesScreen })[top.s](top.a);
     else v = ({ home: home, shop: shop, rating: rating, history: history })[tab]();
     root.replaceChildren(v);
   }
 
-  function bar(title) { return h("div", { cls: "bar-top" }, h("button", { cls: "back", "aria-label": "Назад", onclick: back }, "‹"), h("h1", { text: title })); }
+  function bar(title) { return h("div", { cls: "bar-top" }, h("button", { cls: "back", "aria-label": "Назад", onclick: back }, icon("back")), h("h1", { text: title })); }
 
-  var LOGO = '<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4c-1 6-4 10-7 13M16 4c2 6 4 10 7 14" fill="none" stroke="#2F6B2A" stroke-width="2" stroke-linecap="round"/><path d="M16 4c4-2.5 9-1.5 11 1.5-4 2.5-8 1.5-11-1.5z" fill="#3F6B1F"/><circle cx="9" cy="22" r="7" fill="#F0246C"/><circle cx="23" cy="23" r="7" fill="#B0283A"/><circle cx="6.6" cy="19.6" r="1.7" fill="#fff" opacity=".75"/><circle cx="20.6" cy="20.6" r="1.7" fill="#fff" opacity=".6"/></svg>';
-  function logo() { var d = h("span"); d.innerHTML = LOGO; return d.firstChild; }
+  // Значки из макета (docs/vishbank): строки — свои, не данные сервера, поэтому innerHTML здесь безопасен.
+  var IC = {"bell": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z\"></path><path d=\"M10 20a2 2 0 0 0 4 0\" stroke=\"#F0246C\"></path></svg>", "chip": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z\"></path></svg>", "flame": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M12 22c4 0 7-2.7 7-7 0-4-3-6.5-4-9-1.5 2-2 3.5-2 5-1.5-1-2.5-3-2.5-5C7 8 5 11 5 15c0 4.3 3 7 7 7z\"></path></svg>", "plus": "<svg aria-hidden=\"true\" viewBox=\"324.01 391.90 66.08 66.08\"><path fill=\"#8E1838\" d=\"M 327.01 423.07 L 387.09 423.07 L 387.09 426.82 L 327.01 426.82 Z M 327.01 423.07\"></path><path fill=\"#F0246C\" d=\"M 358.92 394.90 L 358.92 454.98 L 355.17 454.98 L 355.17 394.90 Z M 358.92 394.90\"></path></svg>", "transfer": "<svg aria-hidden=\"true\" viewBox=\"453.56 265.18 64.18 64.18\"><path fill=\"#8E1838\" d=\"M 465.59 321.91 L 465.59 272.63 L 469.35 272.63 L 469.35 321.91 Z M 465.59 321.91\"></path><path fill=\"#8E1838\" d=\"M 456.56 321.91 L 456.56 272.63 L 460.32 272.63 L 460.32 321.91 Z M 456.56 321.91\"></path><path fill=\"#F0246C\" d=\"M 511.01 302.08 L 476.66 302.08 L 476.66 298.32 L 511.01 298.32 Z M 511.01 302.08\"></path><path fill=\"#F0246C\" d=\"M 497.76 290.39 L 511.94 298.58 L 514.75 300.20 L 511.94 301.82 L 497.76 310.01 L 495.89 306.77 L 507.26 300.20 L 495.89 293.64 Z M 497.76 290.39\"></path></svg>", "qr": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><rect x=\"4\" y=\"4\" width=\"6\" height=\"6\" rx=\"1\"></rect><rect x=\"14\" y=\"4\" width=\"6\" height=\"6\" rx=\"1\"></rect><rect x=\"4\" y=\"14\" width=\"6\" height=\"6\" rx=\"1\"></rect><path d=\"M14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2\" stroke=\"#F0246C\"></path></svg>", "clock": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><circle cx=\"12\" cy=\"12\" r=\"9\"></circle><path d=\"M12 7v5l3 2\"></path></svg>", "star": "<svg aria-hidden=\"true\" viewBox=\"445.88 385.52 77.67 77.67\"><path fill=\"#8E1838\" d=\"M 470.17 431.72 L 453.58 419.72 L 448.88 416.32 L 454.68 416.33 L 475.17 416.37 L 475.17 420.11 L 460.48 420.08 L 472.37 428.68 Z M 470.17 431.72\"></path><path fill=\"#8E1838\" d=\"M 483.78 442.97 L 467.25 455.02 L 462.57 458.44 L 464.37 452.93 L 470.73 433.48 L 474.30 434.64 L 469.74 448.58 L 481.58 439.94 Z M 483.78 442.97\"></path><path fill=\"#8E1838\" d=\"M 498.71 433.48 L 505.07 452.93 L 506.87 458.44 L 502.19 455.02 L 485.66 442.97 L 487.86 439.94 L 499.70 448.58 L 495.14 434.64 Z M 498.71 433.48\"></path><path fill=\"#F0246C\" d=\"M 494.27 416.37 L 514.76 416.33 L 520.56 416.32 L 515.86 419.72 L 499.28 431.72 L 497.07 428.68 L 508.96 420.08 L 494.27 420.11 Z M 494.27 416.37\"></path><path fill=\"#8E1838\" d=\"M 476.64 415.30 L 482.94 395.80 L 484.72 390.28 L 486.50 395.80 L 492.80 415.30 L 489.23 416.44 L 484.72 402.47 L 480.21 416.44 Z M 476.64 415.30\"></path></svg>", "home": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z\"></path></svg>", "shop": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M5 8h14l-1 12H6z\"></path><path d=\"M9 8V6a3 3 0 0 1 6 0v2\"></path></svg>", "rating": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z\"></path><path d=\"M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3\"></path></svg>", "history": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M4 6h16\"></path><path d=\"M4 12h16M4 18h10\"></path></svg>", "back": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M15 5l-7 7 7 7\"></path></svg>", "eye": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-2.9 3.6M6.4 7.4A16 16 0 0 0 2.5 12S6 18 12 18a9 9 0 0 0 4-.9\"></path><path d=\"M9.9 9.9a3 3 0 0 0 4.2 4.2\" stroke=\"#F0246C\"></path></svg>", "copy": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2\" stroke=\"#F0246C\"></rect><path d=\"M5 15V5a1 1 0 0 1 1-1h10\"></path></svg>", "flask": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3\"></path><path d=\"M7.5 15h9\" stroke=\"#F0246C\"></path></svg>", "molecule": "<svg aria-hidden=\"true\" viewBox=\"190.67 386.23 77.41 77.41\"><path fill=\"#B0283A\" d=\"M 229.38 389.23 C 231.42 389.23 233.28 390.06 234.62 391.40 L 234.62 391.41 C 235.96 392.75 236.78 394.60 236.78 396.64 C 236.78 398.69 235.96 400.54 234.62 401.88 C 233.28 403.22 231.42 404.05 229.38 404.05 C 227.34 404.05 225.49 403.22 224.15 401.88 L 224.14 401.88 C 222.80 400.54 221.97 398.69 221.97 396.64 C 221.97 394.60 222.80 392.75 224.14 391.41 L 224.15 391.40 C 225.49 390.06 227.34 389.23 229.38 389.23 Z M 231.96 394.05 L 231.96 394.06 C 231.30 393.40 230.39 392.99 229.38 392.99 C 228.37 392.99 227.46 393.39 226.80 394.05 L 226.79 394.06 C 226.14 394.72 225.73 395.63 225.73 396.64 C 225.73 397.65 226.14 398.56 226.80 399.22 L 226.79 399.23 C 227.45 399.89 228.37 400.29 229.38 400.29 C 230.39 400.29 231.30 399.88 231.96 399.22 C 232.62 398.56 233.03 397.65 233.03 396.64 C 233.03 395.63 232.62 394.71 231.96 394.05\"></path><path fill=\"#B0283A\" d=\"M 231.26 402.17 L 231.26 412.29 L 227.50 412.29 L 227.50 402.17 Z M 231.26 402.17\"></path><path fill=\"#B0283A\" d=\"M 229.38 460.65 C 227.34 460.65 225.49 459.82 224.15 458.48 L 224.14 458.48 C 222.80 457.14 221.97 455.29 221.97 453.25 C 221.97 451.20 222.80 449.35 224.14 448.01 L 224.15 448.01 C 225.49 446.67 227.34 445.84 229.38 445.84 C 231.42 445.84 233.28 446.67 234.62 448.01 L 234.62 448.01 C 235.96 449.35 236.78 451.20 236.78 453.25 C 236.78 455.29 235.96 457.14 234.62 458.48 C 233.28 459.82 231.42 460.65 229.38 460.65 Z M 226.79 455.83 C 227.45 456.49 228.37 456.89 229.38 456.89 C 230.39 456.89 231.30 456.49 231.96 455.83 C 232.62 455.17 233.03 454.25 233.03 453.25 C 233.03 452.23 232.62 451.32 231.96 450.66 L 231.96 450.66 C 231.30 450.00 230.39 449.59 229.38 449.59 C 228.37 449.59 227.46 450.00 226.80 450.66 L 226.79 450.66 C 226.14 451.32 225.73 452.23 225.73 453.25 C 225.73 454.25 226.14 455.17 226.80 455.83 Z M 226.79 455.83\"></path><path fill=\"#B0283A\" d=\"M 227.50 447.71 L 227.50 437.60 L 231.26 437.60 L 231.26 447.71 Z M 227.50 447.71\"></path><path fill=\"#B0283A\" d=\"M 260.55 442.31 L 260.55 442.35 L 260.30 442.80 C 259.28 444.57 257.63 445.76 255.80 446.25 C 254.14 446.69 252.32 446.56 250.67 445.76 L 250.63 445.76 L 250.19 445.50 C 248.42 444.48 247.23 442.83 246.74 441.01 C 246.25 439.18 246.46 437.17 247.48 435.40 C 248.50 433.62 250.15 432.43 251.97 431.94 C 253.64 431.5 255.46 431.63 257.11 432.43 L 257.15 432.43 L 257.59 432.68 C 259.36 433.71 260.55 435.35 261.04 437.18 C 261.49 438.84 261.35 440.66 260.55 442.31 Z M 254.83 442.62 C 255.72 442.39 256.51 441.82 257.02 440.98 L 257.06 440.92 C 257.56 440.05 257.66 439.05 257.42 438.15 C 257.18 437.25 256.60 436.45 255.75 435.94 L 255.71 435.92 C 254.84 435.42 253.85 435.32 252.94 435.56 C 252.03 435.81 251.22 436.39 250.72 437.26 C 250.22 438.13 250.12 439.13 250.36 440.04 C 250.60 440.93 251.18 441.74 252.04 442.25 L 252.07 442.26 C 252.93 442.76 253.93 442.86 254.83 442.62\"></path><path fill=\"#B0283A\" d=\"M 248.16 437.95 L 239.40 432.89 L 241.28 429.65 L 250.04 434.71 Z M 248.16 437.95\"></path><path fill=\"#B0283A\" d=\"M 198.20 407.57 L 198.20 407.53 L 198.46 407.09 C 199.48 405.32 201.13 404.13 202.95 403.64 C 204.62 403.19 206.44 403.33 208.09 404.12 L 208.13 404.12 L 208.57 404.38 C 210.34 405.41 211.53 407.05 212.02 408.87 C 212.51 410.70 212.30 412.71 211.28 414.49 C 210.25 416.26 208.61 417.46 206.78 417.94 C 205.12 418.39 203.30 418.26 201.65 417.46 L 201.61 417.46 L 201.17 417.20 C 199.40 416.18 198.21 414.53 197.72 412.71 C 197.27 411.04 197.41 409.23 198.20 407.57 Z M 203.92 407.26 C 203.04 407.50 202.24 408.07 201.73 408.91 L 201.70 408.97 C 201.20 409.84 201.10 410.83 201.34 411.74 C 201.58 412.63 202.16 413.44 203.01 413.94 L 203.04 413.96 C 203.91 414.46 204.91 414.56 205.82 414.32 C 206.72 414.08 207.54 413.49 208.04 412.62 C 208.54 411.75 208.64 410.75 208.40 409.84 C 208.16 408.95 207.58 408.15 206.73 407.64 L 206.69 407.62 C 205.82 407.12 204.83 407.02 203.92 407.26\"></path><path fill=\"#B0283A\" d=\"M 210.60 411.94 L 219.36 417 L 217.48 420.24 L 208.72 415.18 Z M 210.60 411.94\"></path><path fill=\"#B0283A\" d=\"M 198.20 442.30 C 197.41 440.66 197.27 438.83 197.72 437.18 C 198.21 435.35 199.40 433.71 201.17 432.68 L 201.61 432.43 L 201.65 432.43 C 203.30 431.63 205.12 431.5 206.78 431.94 C 208.61 432.43 210.25 433.62 211.28 435.40 C 212.30 437.17 212.51 439.18 212.02 441.01 C 211.53 442.83 210.34 444.48 208.57 445.50 L 208.13 445.76 L 208.08 445.76 C 206.43 446.56 204.61 446.69 202.95 446.25 C 201.12 445.76 199.48 444.57 198.46 442.80 L 198.20 442.35 Z M 201.34 438.15 C 201.10 439.05 201.20 440.05 201.70 440.92 L 201.70 440.92 C 202.21 441.79 203.02 442.38 203.92 442.62 C 204.83 442.86 205.83 442.76 206.70 442.26 L 206.69 442.26 C 207.57 441.76 208.16 440.94 208.40 440.04 C 208.64 439.13 208.54 438.13 208.04 437.26 C 207.54 436.39 206.72 435.81 205.82 435.56 C 204.91 435.32 203.91 435.42 203.04 435.92 L 203.01 435.94\"></path><path fill=\"#B0283A\" d=\"M 208.72 434.71 L 217.48 429.65 L 219.36 432.89 L 210.60 437.95 Z M 208.72 434.71\"></path><path fill=\"#F0246C\" d=\"M 260.55 407.58 C 261.35 409.23 261.48 411.05 261.04 412.71 C 260.55 414.53 259.36 416.18 257.59 417.20 L 257.15 417.46 L 257.11 417.46 C 255.46 418.26 253.64 418.39 251.97 417.94 C 250.15 417.46 248.50 416.26 247.48 414.49 C 246.46 412.71 246.25 410.70 246.74 408.87 C 247.23 407.05 248.42 405.41 250.19 404.38 L 250.63 404.12 L 250.68 404.12 C 252.33 403.33 254.14 403.19 255.80 403.64 C 257.63 404.13 259.28 405.32 260.30 407.09 L 260.55 407.53 Z M 257.42 411.74 C 257.66 410.83 257.56 409.83 257.06 408.96 C 256.55 408.09 255.74 407.50 254.83 407.26 C 253.93 407.02 252.93 407.12 252.06 407.62 L 252.06 407.62 C 251.19 408.13 250.60 408.94 250.36 409.84 C 250.12 410.75 250.22 411.75 250.72 412.62 C 251.22 413.49 252.03 414.08 252.94 414.32 C 253.85 414.56 254.84 414.46 255.71 413.96 L 255.75 413.94 C 256.60 413.44 257.18 412.63 257.42 411.74\"></path><path fill=\"#F0246C\" d=\"M 250.04 415.18 L 241.28 420.24 L 239.40 417 L 248.16 411.94 Z M 250.04 415.18\"></path><path fill=\"#F0246C\" d=\"M 229.38 410.41 C 233.39 410.41 237.03 412.04 239.66 414.67 C 242.28 417.30 243.91 420.93 243.91 424.94 C 243.91 428.96 242.28 432.59 239.66 435.22 C 237.03 437.85 233.39 439.48 229.38 439.48 C 225.37 439.48 221.73 437.85 219.10 435.22 C 216.48 432.59 214.85 428.96 214.85 424.94 C 214.85 420.93 216.48 417.30 219.10 414.67 C 221.73 412.04 225.37 410.41 229.38 410.41 Z M 237.00 417.32 C 235.05 415.37 232.35 414.17 229.38 414.17 C 226.41 414.17 223.71 415.37 221.76 417.32 C 219.81 419.27 218.60 421.97 218.60 424.94 C 218.60 427.92 219.81 430.61 221.76 432.56 C 223.71 434.51 226.41 435.72 229.38 435.72 C 232.35 435.72 235.05 434.51 237.00 432.56 C 238.95 430.61 240.16 427.92 240.16 424.94 C 240.16 421.97 238.95 419.27 237.00 417.32\"></path></svg>", "nomYear": "<svg aria-hidden=\"true\" viewBox=\"0 0 32 32\"><path d=\"M16 4c-1 6-4 10-7 13M16 4c2 6 4 10 7 14\" fill=\"none\" stroke=\"#2F6B2A\" stroke-width=\"2\" stroke-linecap=\"round\"></path><circle cx=\"9\" cy=\"22\" r=\"7\" fill=\"#F0246C\"></circle><circle cx=\"23\" cy=\"23\" r=\"7\" fill=\"#B0283A\"></circle></svg>", "nomVol": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"1.8\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z\"></path></svg>", "nomMedia": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"1.8\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><rect x=\"3\" y=\"7\" width=\"18\" height=\"13\" rx=\"2\"></rect><path d=\"M8 7l2-3h4l2 3\"></path><circle cx=\"12\" cy=\"13.5\" r=\"3.5\" stroke=\"#F0246C\"></circle></svg>", "chevron": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M9 5l7 7-7 7\"></path></svg>", "cherry": "<svg aria-hidden=\"true\" viewBox=\"0 0 32 32\"><path d=\"M16 4c-1 6-4 10-7 13M16 4c2 6 4 10 7 14\" fill=\"none\" stroke=\"#2F6B2A\" stroke-width=\"2.4\" stroke-linecap=\"round\"></path><circle cx=\"9\" cy=\"22\" r=\"7\" fill=\"#F0246C\"></circle><circle cx=\"23\" cy=\"23\" r=\"7\" fill=\"#B0283A\"></circle></svg>", "check": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2.6\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M5 12.5l4.5 4.5L19 7.5\"></path></svg>", "trophy": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#FFD3E0\" stroke-width=\"1.8\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z\"></path><path d=\"M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3\"></path></svg>", "book": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M4 5a1 1 0 0 1 1-1h6v16H5a1 1 0 0 1-1-1z\"/><path d=\"M13 4h6a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-6z\" stroke=\"#F0246C\"/></svg>", "sport": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13l-2 8 5.5-3 5.5 3-2-8\" stroke=\"#F0246C\"/></svg>", "alert": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M12 3l10 18H2z\"/><path d=\"M12 10v5M12 17.5v.5\" stroke=\"#F0246C\"/></svg>", "gift": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><rect x=\"3\" y=\"8\" width=\"18\" height=\"5\"/><path d=\"M5 13v8h14v-8M12 8v13\"/><path d=\"M12 8C10 4 6.5 4 6.5 6.2S10 8 12 8c2 0 5.5 .4 5.5-1.8S14 4 12 8z\" stroke=\"#F0246C\"/></svg>", "card": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M3 10h18\" stroke=\"#F0246C\"/><path d=\"M7 15h4\"/></svg>", "arrow": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M4 12h15\"/><path d=\"M13 6l6 6-6 6\" stroke=\"#F0246C\"/></svg>", "eyeOpen": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z\"/><circle cx=\"12\" cy=\"12\" r=\"3\" stroke=\"#F0246C\"/></svg>", "team": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6\"/><path d=\"M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.3c2 .8 3.5 2.8 3.5 5.7\" stroke=\"#F0246C\"/></svg>", "x": "<svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8E1838\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"><path d=\"M6 6l12 12M18 6L6 18\"/></svg>"};
+  IC.logo = IC.cherry.replace("<circle cx=\"9\"", "<path d=\"M16 4c4-2.5 9-1.5 11 1.5-4 2.5-8 1.5-11-1.5z\" fill=\"#3F6B1F\"/><circle cx=\"9\"");
+  function icon(name) { var d = document.createElement("span"); d.innerHTML = IC[name] || ""; return d.firstChild || d; }
+  function logo() { return icon("logo"); }
+  var CAT_ICON = { vish: "star", science: "flask", social: "molecule", sport: "sport", study: "book" };
+  var CAT_COLOR = { vish: "#8E1838", science: "#F0246C", social: "#F7A8C4", sport: "#3F6B1F", study: "#B0283A", import: "#C9B6BD", other: "#9C8A90" };
+  var CAT_LABEL = { vish: "Мероприятия ВИШ", science: "Наука", social: "Общественная", sport: "Спорт", study: "Учёба", import: "До ВИШБанка", other: "Другое" };
+  var MON3 = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+  function dateShort(iso) { var d = new Date(iso); return d.getDate() + " " + MON3[d.getMonth()]; }
 
   // ---------- карта ----------
   function bankCard(big) {
     var me = S.me;
     var rc = S.rating.course;
-    var el = h("button", { cls: "card", onclick: big ? null : function () { open("card"); } },
+    var till = S.yearEnd.slice(8, 10) + "." + S.yearEnd.slice(5, 7) + "." + S.yearEnd.slice(2, 4);
+    return h("button", { cls: "card" + (big ? " big" : ""), onclick: big ? null : function () { open("card"); } },
       h("span", { cls: "deco1" }), h("span", { cls: "deco2" }), h("span", { cls: "deco3" }),
-      h("span", { cls: "row" }, h("span", { cls: "lbl", text: "ВИШ-карта · " + me.group }), h("img", { src: "/vb/img/logo.svg", alt: "ВИШ", width: 28, height: 28 })),
+      h("span", { cls: "row" }, h("span", { cls: "lbl", text: big ? "ВИШ-карта" : "ВИШ-карта · " + me.group }), h("img", { src: "/vb/img/logo.svg", alt: "ВИШ" })),
       h("span", { cls: "sum" }, h("span", { cls: "big", text: hidden ? "••" : String(me.balance) }), h("span", { cls: "unit", text: word(me.balance) })),
       h("span", { cls: "sub", text: big ? "можно обменять · в рейтинге " + me.rating : "можно обменять на мерч" }),
-      h("span", { cls: "foot" },
-        big ? h("span", { style: "font-weight:500;font-size:17px;letter-spacing:1px", text: card4(me.cardNo) }) : h("span", { cls: "chip", text: "🏆 Рейтинг " + me.rating + " · " + rc.place + "-е место на курсе" }),
-        big ? h("span", { style: "text-align:right;font-size:12px;line-height:1.2" }, "до", h("br"), S.yearEnd.slice(8, 10) + "." + S.yearEnd.slice(5, 7) + "." + S.yearEnd.slice(2, 4)) : h("span", { style: "letter-spacing:1px", text: "•• " + me.cardNo.slice(4) })));
-    return el;
+      big
+        ? h("span", { cls: "foot" }, h("span", { cls: "no", text: card4(me.cardNo) }), h("span", { cls: "till" }, "до", h("b", { text: till })))
+        : h("span", { cls: "foot" }, h("span", { cls: "chip" }, icon("chip"), "Рейтинг " + me.rating + " · " + rc.place + "-е место на курсе"), h("span", { cls: "dots", text: "•• " + me.cardNo.slice(4) })));
   }
 
   function home() {
     var me = S.me;
     var lastOps = S.history.slice(0, 3);
     return h("div", null,
-      h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк"), S.staff ? h("button", { cls: "round", "aria-label": "Оргкомитет", onclick: function () { open("staff"); } }, "🗂") : null),
+      h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк"),
+        h("button", { cls: "round", "aria-label": "Уведомления" + (S.unseen ? ": новых " + S.unseen : ""), onclick: function () { open("notices"); } }, icon("bell"), S.unseen ? h("span", { cls: "badge" }) : null)),
       h("div", { cls: "stories" },
         story(h("div", { cls: "in", text: "+2…6" }), "Как заработать", function () { open("earn"); }),
         story(h("div", { cls: "in" }, h("img", { src: "/vb/img/mug.jpg", alt: "" })), "Мерч ВИШ", function () { tab = "shop"; render(); }),
-        story(h("div", { cls: "in", style: "background:#8e1838;color:#ffd3e0;font-size:24px", text: "🏆" }), "Номинации", function () { tab = "rating"; render(); })),
+        story(h("div", { cls: "in dark" }, icon("trophy")), "Номинации", function () { tab = "rating"; render(); }),
+        S.staff ? story(h("div", { cls: "in plain" }, icon("team")), "Оргкомитет", function () { open("staff"); }, true) : null),
       me.linkState === "pending" ? h("div", { cls: "note", style: "background:var(--c100);color:var(--c700);padding:10px 14px;border-radius:14px;margin:12px 0 0" }, "Баланс уже виден. Обмен и переводы откроются, когда оргкомитет подтвердит, что это ты.") : null,
       bankCard(false),
-      h("div", { cls: "burn" }, "🔥 Сгорят 31 августа — через " + S.burnDays + " " + days(S.burnDays)),
+      h("div", { cls: "burn" }, icon("flame"), "Сгорят 31 августа — через " + S.burnDays + " " + days(S.burnDays)),
       h("div", { cls: "actions" },
-        h("button", { cls: "act", onclick: function () { open("claim"); } }, h("span", { cls: "ic", text: "＋" }), "Подать заявку"),
-        h("button", { cls: "act", disabled: !S.transfers.enabled || me.linkState !== "confirmed", onclick: function () { if (!S.transfers.enabled) return toast("Переводы появятся после решения Старостата."); open("transfer"); } }, h("span", { cls: "ic", text: "⇄" }), "Перевести"),
-        h("button", { cls: "act", onclick: function () { open("card"); } }, h("span", { cls: "ic", text: "💳" }), "Моя карта")),
+        h("button", { cls: "act", onclick: function () { open("claim"); } }, h("span", { cls: "ic" }, icon("plus")), "Подать заявку"),
+        h("button", { cls: "act", disabled: !S.transfers.enabled || me.linkState !== "confirmed", onclick: function () { if (!S.transfers.enabled) return toast("Переводы появятся после решения Старостата."); open("transfer"); } }, h("span", { cls: "ic" }, icon("transfer")), "Перевести"),
+        h("button", { cls: "act", onclick: function () { open("card"); } }, h("span", { cls: "ic" }, icon("card")), "Моя карта")),
       h("section", null, h("h2", { text: "Сколько дают за участие" }), scale()),
       h("section", null,
         h("div", { cls: "head" }, h("h2", { text: "Операции" }), h("button", { cls: "link", onclick: function () { tab = "history"; render(); } }, "Все")),
-        lastOps.length ? h("div", { cls: "list" }, lastOps.map(opRow)) : h("div", { cls: "box empty" }, "Пока пусто. Подай заявку за олимпиаду, конференцию или волонтёрство.")));
+        lastOps.length ? h("div", { cls: "list" }, lastOps.map(function (o) { return opRow(o, true); })) : h("div", { cls: "box empty" }, "Пока пусто. Подай заявку за олимпиаду, конференцию или волонтёрство.")));
   }
-  function story(inner, label, fn) { return h("button", { cls: "story", onclick: fn }, h("span", { cls: "ring" }, inner), label); }
+  function story(inner, label, fn, quiet) { return h("button", { cls: "story", onclick: fn }, h("span", { cls: "ring" + (quiet ? " quiet" : "") }, inner), label); }
   function days(n) { var a = n % 100, b = n % 10; if (a > 10 && a < 20) return "дней"; if (b === 1) return "день"; if (b >= 2 && b <= 4) return "дня"; return "дней"; }
   function scale() { return h("div", { cls: "scale" }, S.levels.map(function (l) { return h("div", null, h("b", { text: "+" + l.points }), h("span", { text: l.title })); })); }
 
-  function opRow(o) {
-    var icon = { earn: "🍒", claim: o.state === "rejected" ? "✕" : "⏳", spend: "🎁", transfer: "⇄", penalty: "⚠️" }[o.type] || "•";
-    var val = o.type === "claim" ? (o.state === "pending" ? "+" + o.balance : "—") : sign(o.balance || o.rating);
-    var cls = o.type === "claim" ? "wait" : (o.balance || o.rating) > 0 ? "plus" : "minus";
-    var sub = o.sub + (o.type !== "claim" ? " · " + dateRu(o.at) : "");
-    return h("div", { cls: "li" }, h("span", { cls: "dot" + (o.type === "earn" ? " ok" : ""), text: icon }), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title }), h("span", { cls: "s", text: sub })), h("span", { cls: "v " + cls, text: val }));
+  // Кружок операции: заявка — часы, обмен — фото мерча, начисление — значок направления.
+  function opDot(o) {
+    if (o.type === "claim") return o.state === "rejected" ? h("span", { cls: "dot grey" }, icon("x")) : h("span", { cls: "dot grey" }, icon("clock"));
+    if (o.type === "spend") return h("span", { cls: "dot" }, o.photo ? h("img", { src: "/vb/img/" + o.photo + ".jpg", alt: "" }) : icon("gift"));
+    if (o.type === "transfer") return h("span", { cls: "dot" }, icon("transfer"));
+    if (o.type === "penalty") return h("span", { cls: "dot" }, icon("alert"));
+    if (o.kind === "import") return h("span", { cls: "dot" }, icon("cherry"));
+    return h("span", { cls: "dot" }, icon(CAT_ICON[o.category] || "star"));
+  }
+  function opSub(o, withDate) {
+    if (o.type === "claim") return o.state === "pending" ? "Заявка · ждёт оргкомитет" : o.sub;
+    var sub = o.type === "spend" && o.kind === "spend" ? "обмен" + (o.orderState === "issued" ? ", выдан" : o.orderState === "booked" ? ", ждёт выдачи" : "") : o.sub;
+    return withDate ? dateShort(o.at) + " · " + sub.charAt(0).toLowerCase() + sub.slice(1) : sub;
+  }
+  function opRow(o, withDate) {
+    var n = o.balance || o.rating;
+    var val = o.type === "claim" ? (o.state === "pending" ? "+" + o.balance : "—") : (n < 0 ? "−" + Math.abs(n) : sign(n));
+    var cls = o.type === "claim" ? "wait" : n > 0 ? "plus" : "minus";
+    return h("div", { cls: "li" }, opDot(o), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title }), h("span", { cls: "s", text: opSub(o, withDate !== false) })), h("span", { cls: "v " + cls, text: val }));
   }
 
   function cardScreen() {
     var me = S.me;
+    var canTr = S.transfers.enabled && me.linkState === "confirmed";
     return h("div", { cls: "screen on" }, bar("ВИШ-карта"), bankCard(true),
-      h("div", { cls: "actions", style: "margin-top:16px" },
-        h("button", { cls: "act", onclick: function () { hidden = !hidden; render(); } }, h("span", { cls: "ic", text: hidden ? "👁" : "🙈" }), hidden ? "Показать" : "Скрыть баланс"),
-        h("button", { cls: "act", onclick: function () { copy(me.cardNo); } }, h("span", { cls: "ic", text: "⧉" }), "Копировать №"),
-        h("button", { cls: "act", disabled: !S.transfers.enabled || me.linkState !== "confirmed", onclick: function () { if (S.transfers.enabled) open("transfer"); } }, h("span", { cls: "ic", text: "⇄" }), "Перевести")),
-      h("section", null, h("div", { cls: "rows" },
-        h("div", null, h("span", { text: "Владелец" }), h("span", { text: me.fio })),
+      h("div", { cls: "tiles" },
+        h("button", { cls: "tile", onclick: function () { hidden = !hidden; render(); } }, icon(hidden ? "eyeOpen" : "eye"), hidden ? "Показать" : "Скрыть баланс"),
+        h("button", { cls: "tile", onclick: function () { copy(me.cardNo); } }, icon("copy"), "Копировать №"),
+        h("button", { cls: "tile", disabled: !canTr, onclick: function () { if (canTr) open("transfer"); else toast(S.transfers.enabled ? "Переводы откроются после подтверждения карты." : "Переводы появятся после решения Старостата."); } }, icon("arrow"), "Перевести")),
+      h("section", { style: "margin-top:14px" }, h("div", { cls: "rows" },
         h("div", null, h("span", { text: "Номер для переводов" }), h("span", { text: card4(me.cardNo) })),
         h("div", null, h("span", { text: "Группа" }), h("span", { text: me.group + (me.course ? " · " + me.course + " курс" : "") })),
         h("div", null, h("span", { text: "Действует до" }), h("span", { text: dateRu(S.yearEnd) + " " + S.yearEnd.slice(0, 4) })),
-        h("div", null, h("span", { text: "Статус" }), h("span", { text: me.linkState === "confirmed" ? "Активна" : "Ждёт подтверждения" })))),
+        h("div", null, h("span", { text: "Статус" }), h("span", null, h("span", { cls: "status" + (me.linkState === "confirmed" ? "" : " wait"), text: me.linkState === "confirmed" ? "Активна" : "Ждёт подтверждения" }))))),
       h("p", { cls: "note", text: "31 августа остаток для обмена обнуляется — п. 3.9 Положения о премии. Обмен на мерч место в рейтинге не меняет (п. 3.7)." }));
   }
   function copy(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast("Номер скопирован"); }, function () { toast(t); }); }
+
+  // ---------- уведомления ----------
+  function noticesScreen() {
+    if (S.unseen) { api("seen").then(function () { S.unseen = 0; }).catch(function () {}); }
+    var NI = { earn: null, penalty: "alert", transfer: "transfer", rejected: "x", issued: "gift", cancelled: "gift" };
+    return h("div", { cls: "screen on" }, bar("Уведомления"),
+      S.notices.length ? h("div", { cls: "list" }, S.notices.map(function (n, i) {
+        var ic = NI[n.kind] || CAT_ICON[n.category] || "cherry";
+        return h("div", { cls: "li" }, h("span", { cls: "dot" + (n.kind === "rejected" ? " grey" : "") }, icon(ic)),
+          h("span", { cls: "tx" }, h("span", { cls: "t", text: n.title }), h("span", { cls: "s", text: dateShort(n.at) + " · " + n.text })),
+          i < S.unseen ? h("span", { cls: "new", "aria-label": "новое" }) : null);
+      })) : h("div", { cls: "box empty" }, "Здесь появятся начисления, переводы и ответы оргкомитета. Бот тоже пришлёт о них сообщение."),
+      h("p", { cls: "note", text: "Свои заявки и обмены — во вкладке «История»." }));
+  }
 
   // ---------- история ----------
   var hFilter = "all";
   function history() {
     var F = { all: function () { return true; }, earn: function (o) { return o.type === "earn" || o.type === "claim" || o.type === "penalty"; }, spend: function (o) { return o.type === "spend"; }, transfer: function (o) { return o.type === "transfer"; } };
     var items = S.history.filter(F[hFilter]);
-    var cats = {}; S.categories.forEach(function (c) { cats[c.id] = c.title; }); cats.import = "До ВИШБанка"; cats.other = "Другое";
-    var earned = 0; for (var k in S.breakdown) earned += S.breakdown[k];
-    var groups = [], last = "";
-    items.forEach(function (o) { var d = new Date(o.at), key = MONTHS1[d.getMonth()]; if (key !== last) { groups.push(h("div", { cls: "month", text: key })); groups.push(h("div", { cls: "list" })); last = key; } groups[groups.length - 1].appendChild(opRow(o)); });
+    var keys = Object.keys(S.breakdown).sort(function (a, b) { return S.breakdown[b] - S.breakdown[a]; });
+    var earned = 0; keys.forEach(function (k) { earned += S.breakdown[k]; });
+    // Последняя неделя — по дням, раньше — по месяцам (как в макете).
+    var now = Date.now(), year = new Date().getFullYear(), groups = [], last = "";
+    items.forEach(function (o) {
+      var d = new Date(o.at), recent = o.state === "pending" || now - d.getTime() < 7 * 864e5;
+      var key = recent ? d.getDate() + " " + MONTHS[d.getMonth()] : MONTHS1[d.getMonth()] + (d.getFullYear() !== year ? " " + d.getFullYear() : "");
+      if (key !== last) { groups.push(h("div", { cls: "month", text: key })); groups.push(h("div", { cls: "list" })); last = key; }
+      groups[groups.length - 1].appendChild(opRow(o, true));
+    });
+    var booked = S.orders.filter(function (o) { return o.state === "booked"; });
     return h("div", null,
       h("div", { cls: "top" }, h("h1", { text: "История" })),
-      h("div", { cls: "seg" }, [["all", "Все"], ["earn", "Начисления"], ["spend", "Обмен"], ["transfer", "Переводы"]].map(function (x) { return h("button", { cls: hFilter === x[0] ? "on" : "", onclick: function () { hFilter = x[0]; render(); } }, x[1]); })),
-      h("div", { cls: "box", style: "margin-top:12px" }, h("div", { cls: "split" },
-        h("div", { cls: "tot" }, String(earned), h("small", { text: "заработано" })),
-        h("div", null, Object.keys(S.breakdown).map(function (k) { return h("div", { cls: "kv" }, h("span", { text: cats[k] || k }), h("span", { text: String(S.breakdown[k]) })); }),
-          S.spent ? h("div", { cls: "kv", style: "margin-top:6px;border-top:1px solid var(--sunken);padding-top:6px" }, h("span", { text: "Обменяно на мерч" }), h("span", { text: String(S.spent) })) : null))),
-      S.orders.filter(function (o) { return o.state === "booked"; }).length && hFilter !== "transfer" ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, S.orders.filter(function (o) { return o.state === "booked"; }).map(orderRow))) : null,
+      h("div", { cls: "filters" }, [["all", "Все"], ["earn", "Начисления"], ["spend", "Обмен"], ["transfer", "Переводы"]].map(function (x) { return h("button", { cls: hFilter === x[0] ? "on" : "", onclick: function () { hFilter = x[0]; render(); } }, x[1]); })),
+      h("div", { cls: "sum-card" }, donut(keys, earned),
+        h("div", { cls: "legend" }, keys.length ? keys.map(function (k) { return h("div", { cls: "kv" }, h("i", { style: "background:" + (CAT_COLOR[k] || CAT_COLOR.other) }), h("span", { text: CAT_LABEL[k] || k }), h("b", { text: String(S.breakdown[k]) })); }) : h("div", { cls: "kv" }, h("span", { text: "Начислений пока нет" })),
+          h("div", { cls: "kv spent" }, h("span", { text: "Обменяно на мерч" }), h("b", { text: String(S.spent) })))),
+      booked.length && hFilter !== "transfer" && hFilter !== "earn" ? [h("div", { cls: "month", text: "Ждут выдачи" }), h("div", { cls: "list" }, booked.map(orderRow))] : null,
       groups.length ? groups : h("div", { cls: "empty" }, "Здесь пока ничего."));
   }
+  function donut(keys, total) {
+    var NS = "http://www.w3.org/2000/svg", r = 36, c = 2 * Math.PI * r, off = 0;
+    var svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 96 96");
+    function arc(color, frac, gap) {
+      var e = document.createElementNS(NS, "circle");
+      e.setAttribute("cx", "48"); e.setAttribute("cy", "48"); e.setAttribute("r", String(r)); e.setAttribute("fill", "none");
+      e.setAttribute("stroke", color); e.setAttribute("stroke-width", "12");
+      var len = Math.max(0, frac * c - gap);
+      e.setAttribute("stroke-dasharray", len + " " + (c - len)); e.setAttribute("stroke-dashoffset", String(-off));
+      off += frac * c; svg.appendChild(e);
+    }
+    if (!total) arc("var(--track)", 1, 0);
+    else keys.forEach(function (k) { arc(CAT_COLOR[k] || CAT_COLOR.other, S.breakdown[k] / total, keys.length > 1 ? 2 : 0); });
+    return h("div", { cls: "donut" }, svg, h("div", { cls: "c" }, h("b", { text: String(total) }), h("small", { text: "заработано" })));
+  }
   function orderRow(o) {
-    return h("div", { cls: "li" }, h("span", { cls: "dot", text: "🎁" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title }), h("span", { cls: "s", text: "код " + o.code + " · назови старосте" })), h("button", { cls: "link", onclick: function () { cancelOrder(o.id); } }, "Отменить"));
+    return h("div", { cls: "li" }, h("span", { cls: "dot" }, icon("gift")), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title }), h("span", { cls: "s", text: "код " + o.code + " · назови старосте" })), h("button", { cls: "link", onclick: function () { cancelOrder(o.id); } }, "Отменить"));
   }
   function cancelOrder(id) {
     ask("Отменить обмен и вернуть ВИШенки?", "Отменить обмен").then(function (ok) { if (ok) api("cancelOrder", { id: id }).then(function () { toast("Обмен отменён, ВИШенки вернулись"); stack = []; reload(); }).catch(function (e) { toast(e.message); }); });
@@ -373,33 +499,40 @@ section{margin-top:18px}
 
   // ---------- рейтинг ----------
   var rScope = "course";
+  var NOM_ICON = ["nomYear", "nomVol", "nomMedia", "flask", "star"];
   function rating() {
     var r = S.rating[rScope];
     var next = r.place > 1 && r.gap > 0 ? "До " + (r.place - 1) + "-го места — ещё " + r.gap + " " + word(r.gap) : r.place === 1 ? "Ты первый — держи темп!" : "";
+    var pct = r.place === 1 ? 100 : S.me.rating + r.gap > 0 ? Math.round(S.me.rating / (S.me.rating + r.gap) * 100) : 0;
     return h("div", null,
-      h("div", { cls: "top" }, h("h1", { text: "Рейтинг" }), h("div", { cls: "seg", style: "width:200px" }, [["course", (S.me.course || "") + " курс"], ["all", "Вся ВИШ"]].map(function (x) { return h("button", { cls: rScope === x[0] ? "on" : "", onclick: function () { rScope = x[0]; render(); } }, x[1]); }))),
-      h("div", { cls: "place" }, h("div", { style: "display:flex;justify-content:space-between;font-size:13.5px" }, h("span", { text: rScope === "course" ? "Твоё место на курсе" : "Твоё место в ВИШ" }), h("span", { text: "за учебный год" })),
-        h("div", { style: "display:flex;justify-content:space-between;align-items:baseline;margin-top:8px" }, h("span", { cls: "n", text: String(r.place) }), h("span", { style: "font-weight:800;font-size:28px", text: String(S.me.rating) })),
-        h("div", { style: "font-size:13.5px;margin-top:6px", text: next })),
-      h("section", null, h("div", { cls: "list" }, r.top.map(function (x) { return h("div", { cls: "rank" + (x.me ? " me" : "") }, h("span", { cls: "p", text: String(x.place) }), h("span", { cls: "w", text: x.name + " · " + x.group }), h("span", { style: "font-weight:700", text: String(x.rating) })); }))),
-      h("section", null, h("h2", { text: "Премия «ВИШенка» · номинации" }), h("div", { cls: "noms" }, S.nominations.map(function (n) { return h("div", null, h("b", { text: n.title }), h("span", { text: n.about })); }))),
-      h("p", { cls: "note", text: "Победители — в каждой номинации, награждение 1 сентября. Рейтинг — сумма заработанных ВИШенок за год; обмен и переводы его не меняют." }));
+      h("div", { cls: "top" }, h("h1", { text: "Рейтинг" }), h("div", { cls: "seg" }, [["course", (S.me.course ? S.me.course + " курс" : "Курс")], ["all", "Вся ВИШ"]].map(function (x) { return h("button", { cls: rScope === x[0] ? "on" : "", onclick: function () { rScope = x[0]; render(); } }, x[1]); }))),
+      h("div", { cls: "place" }, h("span", { cls: "deco" }),
+        h("div", { cls: "pr" }, h("div", null, h("div", { style: "font-size:14px", text: rScope === "course" ? "Твоё место на курсе" : "Твоё место в ВИШ" }), h("div", { cls: "n", text: String(r.place) })), h("div", { cls: "r" }, "за учебный год", h("b", { text: String(S.me.rating) }))),
+        h("div", { cls: "bar" }, h("i", { style: "width:" + pct + "%" })),
+        next ? h("div", { cls: "hint", text: next }) : null),
+      h("section", { style: "margin-top:14px" }, h("div", { cls: "list" }, r.top.map(function (x) {
+        return h("div", { cls: "rank" + (x.me ? " me" : "") }, h("span", { cls: "p" + (x.place <= 3 ? " top" : ""), text: String(x.place) }), h("span", { cls: "w", text: x.name + " · " + x.group }), h("b", { text: String(x.rating) }));
+      }))),
+      h("section", null, h("h2", { text: "Премия «ВИШенка» · номинации" }), h("div", { cls: "noms" }, S.nominations.map(function (n, i) { return h("div", null, icon(NOM_ICON[i] || "star"), h("b", { text: n.title }), h("span", { text: n.about })); }))),
+      h("p", { cls: "note", text: "Победитель — в каждой номинации, награждение 1 сентября. Рейтинг — сумма заработанных ВИШенок за год; обмен и переводы его не меняют." }),
+      h("button", { cls: "rowlink", onclick: function () { open("earn"); } }, h("span", { text: "Как начисляют ВИШенки · Положение" }), icon("chevron")));
   }
 
   // ---------- магазин ----------
   function shop() {
     var bal = S.me.balance, items = S.shop;
-    var goal = items.filter(function (i) { return i.price > bal; }).sort(function (a, b) { return a.price - b.price; })[0];
+    var goal = items.filter(function (i) { return i.price > bal && i.stock > 0; }).sort(function (a, b) { return a.price - b.price; })[0];
     var booked = S.orders.filter(function (o) { return o.state === "booked"; });
     return h("div", null,
-      h("div", { cls: "top" }, h("h1", { text: "Магазин" }), h("span", { style: "font-weight:800;font-size:19px;color:var(--c500)", text: "🍒 " + bal })),
-      goal ? h("div", { cls: "goal" }, h("div", { style: "display:flex;justify-content:space-between;font-size:14px" }, h("span", { text: "Цель: " + goal.title.toLowerCase() }), h("b", { text: bal + " из " + goal.price })), h("div", { cls: "bar" }, h("i", { style: "width:" + Math.min(100, Math.round(bal / goal.price * 100)) + "%" }))) : null,
-      booked.length ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, booked.map(orderRow))) : null,
-      items.length ? h("section", null, h("div", { cls: "grid2" }, items.map(function (i) {
+      h("div", { cls: "top" }, h("h1", { text: "Магазин" }), h("span", { cls: "balchip" }, icon("cherry"), String(bal))),
+      goal ? h("div", { cls: "goal" }, goal.photo ? h("img", { src: "/vb/img/" + goal.photo + ".jpg", alt: "" }) : h("span", { cls: "ph" }),
+        h("div", { cls: "g" }, h("div", { cls: "gt" }, h("b", { text: "Цель: " + goal.title.toLowerCase() }), h("span", { text: bal + " из " + goal.price })), h("div", { cls: "bar" }, h("i", { style: "width:" + Math.min(100, Math.round(bal / goal.price * 100)) + "%" })))) : null,
+      booked.length ? h("section", { style: "margin-top:14px" }, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, booked.map(orderRow))) : null,
+      items.length ? h("section", { style: "margin-top:12px" }, h("div", { cls: "grid2" }, items.map(function (i) {
         var can = bal >= i.price && i.stock > 0 && S.me.linkState === "confirmed";
         var label = i.stock <= 0 ? "Закончилось" : bal >= i.price ? "Обменять за " + i.price : i.price + " · не хватает " + (i.price - bal);
-        return h("div", { cls: "item" }, i.photo ? h("img", { src: "/vb/img/" + i.photo + ".jpg", alt: "", loading: "lazy" }) : h("div", { cls: "ph", text: "🎁" }),
-          h("div", { cls: "b" }, h("div", { cls: "n" }, h("b", { text: i.title }), h("span", { text: i.stock + " шт." })),
+        return h("div", { cls: "item" }, i.photo ? h("img", { src: "/vb/img/" + i.photo + ".jpg", alt: "", loading: "lazy" }) : h("div", { cls: "ph" }, icon("gift")),
+          h("div", { cls: "b" }, h("div", { cls: "n" }, h("b", { text: i.title }), h("span", { cls: i.stock > 0 && i.stock <= 2 ? "low" : "", text: i.stock + " шт." })),
             h("button", { cls: "go" + (can ? "" : " no"), onclick: function () { if (!can) { if (S.me.linkState !== "confirmed" && bal >= i.price) toast("Обмен откроется после подтверждения карты."); return; } buy(i); } }, label)));
       }))) : h("div", { cls: "box empty", style: "margin-top:12px" }, "Мерч скоро появится — оргкомитет заполняет витрину."),
       h("p", { cls: "note", text: "Обмен не меняет место в рейтинге (п. 3.7). Бронь можно отменить до выдачи — ВИШенки вернутся." }));
@@ -411,7 +544,7 @@ section{margin-top:18px}
   }
   function orderDone(o) {
     return h("div", { cls: "screen on" },
-      h("div", { cls: "done" }, h("div", { cls: "ok", text: "🎁" }), h("h1", { text: "Забронировано: " + o.title }), h("p", { cls: "note", style: "margin:0", text: "Списано " + o.price + " " + word(o.price) + ", осталось " + S.me.balance + ". Место в рейтинге не изменилось." })),
+      h("div", { cls: "done" }, h("div", { cls: "ok" }, icon("gift")), h("h1", { text: "Забронировано: " + o.title }), h("p", { cls: "note", style: "margin:0", text: "Списано " + o.price + " " + word(o.price) + ", осталось " + S.me.balance + ". Место в рейтинге не изменилось." })),
       h("section", { cls: "center" }, h("h2", { text: "Код получения · заказ № " + o.id }), h("div", { cls: "code" }, o.code.split("").map(function (c) { return h("span", { text: c }); })),
         h("p", { cls: "note", text: "Назови код старосте курса — он отметит выдачу, и бот пришлёт подтверждение." })),
       h("section", null, h("button", { cls: "btn", onclick: function () { stack = []; tab = "shop"; render(); } }, "Готово")),
@@ -483,7 +616,7 @@ section{margin-top:18px}
   }
   function transferDone(r) {
     return h("div", { cls: "screen on" },
-      h("div", { cls: "done" }, h("div", { cls: "ok", text: "✓" }), h("h1", { text: "Перевод выполнен" }), h("div", { style: "font-weight:800;font-size:36px;color:var(--c500)", text: r.amount + " " + word(r.amount) }), h("div", { text: r.to.name + " · " + r.to.group })),
+      h("div", { cls: "done" }, h("div", { cls: "ok" }, icon("check")), h("h1", { text: "Перевод выполнен" }), h("div", { style: "font-weight:800;font-size:36px;color:var(--c500)", text: r.amount + " " + word(r.amount) }), h("div", { text: r.to.name + " · " + r.to.group })),
       h("section", null, h("div", { cls: "rows" },
         r.message ? h("div", null, h("span", { text: "Сообщение" }), h("span", { text: r.message })) : null,
         h("div", null, h("span", { text: "Осталось для обмена" }), h("span", { text: String(S.me.balance) })),
@@ -503,7 +636,7 @@ section{margin-top:18px}
       if (!ob.found) return;
       if (!ob.found.length) list.appendChild(h("div", { cls: "empty" }, "В списке премии " + o.groupTitle + " такой фамилии нет."));
       ob.found.forEach(function (p) {
-        list.appendChild(h("div", { cls: "list", style: "margin-top:10px" }, h("div", { cls: "li" }, h("span", { cls: "dot ok", text: "?" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: p.name }), h("span", { cls: "s", text: o.groupTitle + " · в списке премии" })),
+        list.appendChild(h("div", { cls: "list", style: "margin-top:10px" }, h("div", { cls: "li" }, h("span", { cls: "dot", text: "?" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: p.name }), h("span", { cls: "s", text: o.groupTitle + " · в списке премии" })),
           p.taken ? h("span", { cls: "s", text: "уже привязан" }) : h("button", { cls: "btn small", onclick: function () { api("link", { id: p.id }).then(function () { haptic("success"); reload(); }).catch(function (e) { err.textContent = e.message; }); } }, "Это я"))));
       });
     }
@@ -567,7 +700,7 @@ section{margin-top:18px}
       h("div", { cls: "field" }, h("label", { text: "Код получения, который назвал студент" }), code),
       h("section", null, h("button", { cls: "btn", onclick: function () { act("issue", { code: code.value }).then(function (r) { if (r) toast("Выдано: " + r.title + " — " + r.who); }); } }, "Отметить выдачу")),
       st.data.orders.length ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, st.data.orders.map(function (o) {
-        return h("div", { cls: "li" }, h("span", { cls: "dot", text: "🎁" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title + " · " + o.price }), h("span", { cls: "s", text: o.who + " · " + o.group })), h("button", { cls: "link", onclick: function () { ask("Снять бронь и вернуть ВИШенки студенту?", "Снять").then(function (ok) { if (ok) act("staffCancel", { id: o.id }, "Бронь снята"); }); } }, "Снять"));
+        return h("div", { cls: "li" }, h("span", { cls: "dot" }, icon("gift")), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title + " · " + o.price }), h("span", { cls: "s", text: o.who + " · " + o.group })), h("button", { cls: "link", onclick: function () { ask("Снять бронь и вернуть ВИШенки студенту?", "Снять").then(function (ok) { if (ok) act("staffCancel", { id: o.id }, "Бронь снята"); }); } }, "Снять"));
       }))) : null);
   }
   function staffAward(err) {

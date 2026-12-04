@@ -22,6 +22,8 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
       switch (String(body.op ?? "state")) {
         case "state":
           return bank.state(v);
+        case "seen":
+          return bank.seen(v);
         case "find":
           return bank.find(v, String(body.q ?? ""));
         case "link":

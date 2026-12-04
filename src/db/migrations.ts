@@ -760,4 +760,6 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  // 165: ВИШБанк — когда человек последний раз открывал уведомления (колокольчик).
+  `ALTER TABLE vb_members ADD COLUMN seen_at TEXT;`,
 ];
