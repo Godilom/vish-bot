@@ -26,6 +26,7 @@ import { renderSettings } from "./settings.js";
 import { showChanges, showOtherGroups } from "./schedule.js";
 import { enterStream } from "./stream.js";
 import { httpsBase } from "../../http/publicUrl.js";
+import { vbMoreButton } from "./vishbank.js";
 
 export const hubHandlers = new Composer<BotContext>();
 
@@ -93,6 +94,9 @@ function morePanel(ctx: BotContext): { text: string; kb: InlineKeyboard } {
   const base = httpsBase(ctx.deps);
   if (ctx.deps.config.SLIDES_TOKEN && ctx.deps.repo.liveRecRequest(ctx.user.id)) kb.row().text(MORE_BTN.recordMe, "rqme");
   else if (base && ctx.deps.config.SLIDES_TOKEN) kb.row().webApp(MORE_BTN.recordNew, `${base}/tma`);
+  // ВИШБанк (решение 164): мини-приложение; в МАКС кнопка становится open_app.
+  const vb = vbMoreButton(ctx);
+  if (vb) kb.row().webApp(vb.text, vb.url);
   return { text: "🗂 <b>Ещё</b>", kb };
 }
 

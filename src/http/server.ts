@@ -19,6 +19,10 @@ import { PROVIDER_TITLE, type CalendarPush } from "../calendar/push.js";
 import type { CalProvider } from "../db/repo.js";
 import { buildIcs } from "../schedule/ics.js";
 import { quorumSnapshot } from "./quorum.js";
+import type { VishBank } from "../vishbank/service.js";
+import { vbApi } from "../vishbank/api.js";
+import { authVb } from "../vishbank/auth.js";
+import { vbAsset } from "../vishbank/assets.js";
 import { logger } from "../logger.js";
 
 /** Сравнение секрета за постоянное время: по задержке ответа токен не подобрать. */
@@ -58,6 +62,10 @@ export interface HttpDeps {
   contactEmail?: string;
   /** Прямая запись в Google Календарь: возврат после входа (/oauth/google). */
   calendarPush?: CalendarPush | null;
+  /** ВИШБанк (решение 164): мини-приложение /vb в Telegram и МАКС. */
+  vishbank?: VishBank | null;
+  /** Токен бота МАКС — проверка подписи мини-приложения, открытого в МАКС. */
+  maxBotToken?: string;
 }
 
 const MAX_DECK_BYTES = 40 * 1024 * 1024;
@@ -377,6 +385,35 @@ export function createHttpServer(deps: HttpDeps): Server {
     }
   };
 
+  /** ВИШБанк: подпись Telegram или МАКС, потом лимит частоты по проверенному uid. */
+  const vbHits = new Map<number, number[]>();
+  const handleVb = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const reply = (status: number, json: Record<string, unknown>): void => {
+      const buf = Buffer.from(JSON.stringify(json), "utf8");
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Content-Length": String(buf.length) });
+      res.end(buf);
+    };
+    const bank = deps.vishbank;
+    if (!bank) return reply(404, { error: "ВИШБанк выключен" });
+    try {
+      const body = JSON.parse((await readBody(req, 32 * 1024)).toString("utf8") || "{}") as Record<string, unknown>;
+      const auth = { tgToken: deps.botToken, maxToken: deps.maxBotToken, maxUid: (id: number) => deps.repo.knownMaxUid(id) };
+      const a = authVb(auth, String(body.initData ?? ""), String(body.platform ?? "tg"));
+      if (!a.ok) return reply(a.status, { error: a.error });
+      const now = Date.now();
+      const hits = (vbHits.get(a.uid) ?? []).filter((t) => now - t < 60_000);
+      hits.push(now);
+      vbHits.set(a.uid, hits);
+      if (vbHits.size > 2000) for (const [k, v] of vbHits) if (!v.some((t) => now - t < 60_000)) vbHits.delete(k);
+      if (hits.length > 60) return reply(429, { error: "Слишком часто, подожди минуту." });
+      const r = vbApi(bank, auth, body);
+      return reply(r.status, r.json);
+    } catch (err) {
+      logger.warn({ err: (err as Error).name }, "вишбанк: запрос не разобран");
+      return reply(400, { error: "не разобрано" });
+    }
+  };
+
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
     // Порт открыт всему интернету: «GET //[» или «GET http://a:b/» Node пропускает,
     // а new URL на них бросает — без этой проверки один такой запрос ронял весь бот.
@@ -395,6 +432,10 @@ export function createHttpServer(deps: HttpDeps): Server {
     }
     if (method === "POST" && url.pathname === "/rec/report") {
       void handleRec(req, res, "report");
+      return;
+    }
+    if (method === "POST" && url.pathname === "/vb/api") {
+      void handleVb(req, res);
       return;
     }
     if (method === "POST" && (url.pathname === "/tma/context" || url.pathname === "/tma/submit")) {
@@ -440,6 +481,19 @@ export function createHttpServer(deps: HttpDeps): Server {
     // Главная и политика конфиденциальности сервиса календарей: их адреса — на экране входа Google.
     if (url.pathname === "/" || url.pathname === "/privacy") {
       send(200, site[url.pathname], "text/html; charset=utf-8", { "Cache-Control": "public, max-age=3600" });
+      return;
+    }
+    if ((url.pathname === "/vb" || url.pathname === "/vb/") && deps.vishbank) {
+      const page = vbAsset("index.html");
+      if (page) send(200, page.body, page.type, { "Cache-Control": "no-store" });
+      else send(500, "vishbank page missing", "text/plain; charset=utf-8");
+      return;
+    }
+    const vbImg = /^\/vb\/img\/([a-z0-9-]{1,40}\.(?:jpg|svg))$/.exec(url.pathname);
+    if (vbImg && deps.vishbank) {
+      const a = vbAsset(vbImg[1]!);
+      if (a) send(200, a.body, a.type, { "Cache-Control": "public, max-age=86400" });
+      else send(404, "not found", "text/plain; charset=utf-8");
       return;
     }
     if (url.pathname === "/tma" && deps.botToken) {

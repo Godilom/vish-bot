@@ -17,7 +17,9 @@ export type MaxButton =
   | { type: "callback"; text: string; payload: string }
   | { type: "link"; text: string; url: string }
   | { type: "message"; text: string }
-  | { type: "clipboard"; text: string; payload: string };
+  | { type: "clipboard"; text: string; payload: string }
+  /** Мини-приложение бота: адрес задан в кабинете партнёра МАКС (у нас — ВИШБанк, решение 164). */
+  | { type: "open_app"; text: string; web_app: string; payload?: string };
 
 /** Вложение исходящего сообщения: картинка и файл — по токену загрузки или ссылке. */
 export type MaxAttachment =

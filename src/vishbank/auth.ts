@@ -1,0 +1,36 @@
+/**
+ * Кто открыл ВИШБанк. Telegram и МАКС подписывают данные мини-приложения
+ * одинаково — HMAC-SHA256(HMAC-SHA256("WebAppData", токен бота), строка
+ * проверки) — но каждый своим токеном:
+ *   Telegram: https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+ *   МАКС:     https://dev.max.ru/docs/webapps/validation
+ * Человек из МАКС для бота — uid моста (src/max/store.ts), поэтому счёт у него
+ * тот же, что и в остальном боте.
+ */
+import { verifyInitData } from "../http/initData.js";
+
+export type VbPlatform = "tg" | "max";
+
+/** Подпись свежая час: МАКС советует час, а приложение банка держат открытым дольше формы. */
+export const VB_AUTH_MAX_AGE_SEC = 60 * 60;
+
+export interface VbAuthDeps {
+  tgToken?: string;
+  maxToken?: string;
+  /** uid моста по id МАКС; null — человек ещё не писал боту в МАКС. */
+  maxUid: (maxId: number) => number | null;
+}
+
+export type VbAuth = { ok: true; uid: number; platform: VbPlatform } | { ok: false; status: number; error: string };
+
+export function authVb(deps: VbAuthDeps, initData: string, platform: string, now = Date.now()): VbAuth {
+  const p: VbPlatform = platform === "max" ? "max" : "tg";
+  const token = p === "max" ? deps.maxToken : deps.tgToken;
+  if (!token) return { ok: false, status: 404, error: p === "max" ? "ВИШБанк в МАКС не включён" : "ВИШБанк не включён" };
+  const check = verifyInitData(initData, token, now, VB_AUTH_MAX_AGE_SEC);
+  if (!check.ok || !check.user) return { ok: false, status: 401, error: check.reason === "stale" ? "Сессия устарела — закрой и открой ВИШБанк заново." : "Открой ВИШБанк из бота." };
+  if (p === "tg") return { ok: true, uid: check.user.id, platform: p };
+  const uid = deps.maxUid(check.user.id);
+  if (uid == null) return { ok: false, status: 403, error: "Сначала напиши боту в МАКС /start, потом открой ВИШБанк." };
+  return { ok: true, uid, platform: p };
+}

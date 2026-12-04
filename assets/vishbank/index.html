@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ВИШБанк</title>
+<!--
+  ВИШБанк (решение 164) — мини-приложение премии «ВИШенка» в Telegram и МАКС.
+  Одна страница без сборки: данные — POST /vb/api с подписью мессенджера.
+  Макет — docs/vishbank (ветка festive-cerf). Тексты из ответа сервера
+  выводятся только через textContent: имена и названия — не HTML.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--page:#f7f3f4;--surface:#fff;--sunken:#f2ecee;--track:#ede4e7;--line:#eee3e7;--ink:#22161b;--muted:#6b5a60;--nav:#75636a;--c300:#f0246c;--c500:#c8195a;--c700:#8e1838;--c100:#fde8ef;--mist:#ffd3e0;--leaf:#3f6b1f;--leaf100:#e6eedc;--err:#b3261e;--shadow:0 14px 30px rgba(142,24,56,.28)}
+html.dark{--page:#170f12;--surface:#24191d;--sunken:#2e2126;--track:#3a2a30;--line:#33252a;--ink:#f6edf0;--muted:#b9a5ac;--nav:#a8949b;--c100:#3d1a27;--leaf:#9ccc7a;--leaf100:#24301c;--shadow:0 14px 30px rgba(0,0,0,.45)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--page);color:var(--ink);font:400 15px/1.45 Montserrat,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:96px;min-height:100vh}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+input,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;width:100%;outline:none}
+input:focus,textarea:focus{border-color:var(--c500)}
+h1{font-size:24px;font-weight:800;line-height:1.2}
+h2{font-size:17px;font-weight:800;margin:0 4px 9px}
+.wrap{max-width:480px;margin:0 auto;padding:0 16px}
+.top{display:flex;align-items:center;justify-content:space-between;height:56px;padding-top:8px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px}
+.round{width:44px;height:44px;border-radius:22px;background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:20px}
+.stories{display:flex;gap:14px;padding:8px 0 0;overflow-x:auto;scrollbar-width:none}
+.story{display:flex;flex-direction:column;align-items:center;gap:5px;width:70px;flex:none;font-size:11.5px;line-height:1.15;text-align:center}
+.story .ring{width:64px;height:64px;border-radius:20px;padding:3px;background:linear-gradient(135deg,var(--c300),#b0283a);display:flex}
+.story .in{flex:1;border-radius:17px;border:2px solid var(--page);background:var(--c100);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;color:var(--c500);overflow:hidden}
+.story .in img{width:100%;height:100%;object-fit:cover}
+.card{display:block;margin-top:12px;min-height:206px;border-radius:24px;background:linear-gradient(140deg,#c8195a 0%,#8e1838 100%);color:#fff;position:relative;overflow:hidden;padding:18px 20px;box-shadow:var(--shadow);text-align:left;width:100%}
+.card .deco1{position:absolute;right:-54px;top:-70px;width:210px;height:210px;border-radius:105px;background:rgba(255,255,255,.09)}
+.card .deco2{position:absolute;top:0;bottom:0;left:46%;width:120px;background:rgba(255,255,255,.06);transform:skewX(-24deg)}
+.card .deco3{position:absolute;right:30px;bottom:-90px;width:170px;height:170px;border-radius:85px;background:rgba(240,36,108,.35)}
+.card .row{position:relative;display:flex;justify-content:space-between;align-items:center}
+.card .lbl{font-weight:600;font-size:13px;letter-spacing:.4px}
+.card .sum{position:relative;display:flex;align-items:baseline;gap:10px;margin-top:16px}
+.card .big{font-weight:800;font-size:46px;line-height:1}
+.card .unit{font-size:17px;font-weight:600}
+.card .sub{position:relative;font-size:13.5px;margin-top:6px}
+.card .foot{position:absolute;left:20px;right:20px;bottom:16px;display:flex;justify-content:space-between;align-items:center;font-size:13.5px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.16);padding:5px 10px;border-radius:12px}
+.burn{display:flex;align-items:center;gap:6px;margin:9px 4px 0;font-size:13px;color:var(--muted)}
+.actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
+.act{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;font-weight:500}
+.act .ic{width:52px;height:52px;border-radius:18px;background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:22px}
+.act[disabled]{opacity:.45}
+section{margin-top:18px}
+.scale{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.scale div{background:var(--surface);border-radius:16px;padding:10px 4px;display:flex;flex-direction:column;align-items:center;gap:3px}
+.scale b{font-weight:800;font-size:17px;color:var(--c500)}
+.scale span{font-size:11px;color:var(--muted)}
+.list{background:var(--surface);border-radius:20px;padding:2px 14px}
+.li{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 0;border-top:1px solid var(--sunken)}
+.li:first-child{border-top:0}
+.li .dot{width:38px;height:38px;border-radius:19px;background:var(--sunken);display:flex;align-items:center;justify-content:center;flex:none;font-size:17px}
+.li .dot.ok{background:var(--c100)}
+.li .tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.li .t{font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.li .s{font-size:12.5px;color:var(--muted)}
+.li .v{font-size:15px;font-weight:600;white-space:nowrap}
+.plus{color:var(--leaf)}.minus{color:var(--ink)}.wait{color:var(--muted)}
+.head{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 6px}
+.head h2{margin:0}
+.link{color:var(--c500);font-size:14px;font-weight:500}
+.nav[hidden]{display:none}
+.nav{position:fixed;left:0;right:0;bottom:0;height:78px;background:var(--surface);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding-bottom:14px;z-index:5}
+.nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--nav);font-size:11.5px;font-weight:500}
+.nav button.on{color:var(--c500);font-weight:600}
+.nav svg{width:24px;height:24px}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;height:54px;border-radius:18px;background:var(--c500);color:#fff;font-weight:600;font-size:17px}
+.btn.ghost{background:var(--surface);color:var(--c500)}
+.btn.small{height:40px;font-size:14px;border-radius:14px;width:auto;padding:0 16px}
+.btn[disabled]{opacity:.5}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pill{padding:9px 14px;border-radius:999px;background:var(--surface);font-size:14px;font-weight:500;border:1.5px solid transparent}
+.pill.on{border-color:var(--c500);color:var(--c500);background:var(--c100)}
+.seg{display:flex;background:var(--sunken);border-radius:14px;padding:3px;gap:3px}
+.seg button{flex:1;height:36px;border-radius:11px;font-size:14px;font-weight:500;color:var(--muted)}
+.seg button.on{background:var(--surface);color:var(--ink);font-weight:600}
+.note{font-size:13px;color:var(--muted);margin:12px 4px 0}
+.box{background:var(--surface);border-radius:20px;padding:16px}
+.field{display:flex;flex-direction:column;gap:6px;margin-top:14px}
+.field label{font-size:13px;color:var(--muted);margin-left:4px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.item{background:var(--surface);border-radius:20px;overflow:hidden;display:flex;flex-direction:column}
+.item img,.item .ph{width:100%;aspect-ratio:1/1;object-fit:cover;background:var(--c100);display:flex;align-items:center;justify-content:center;font-size:40px}
+.item .b{padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px}
+.item .n{display:flex;justify-content:space-between;font-weight:600;font-size:15px}
+.item .n span{font-weight:400;font-size:12.5px;color:var(--muted)}
+.item .go{height:36px;border-radius:12px;background:var(--c500);color:#fff;font-size:13.5px;font-weight:600}
+.item .go.no{background:var(--sunken);color:var(--muted)}
+.goal{background:var(--surface);border-radius:20px;padding:14px 16px;margin-top:12px}
+.bar{height:8px;border-radius:4px;background:var(--track);margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--c300),var(--c500));border-radius:4px}
+.place{background:linear-gradient(140deg,#c8195a 0%,#8e1838 100%);color:#fff;border-radius:24px;padding:18px 20px;margin-top:12px;box-shadow:var(--shadow)}
+.place .n{font-weight:800;font-size:44px;line-height:1}
+.rank{display:flex;align-items:center;gap:12px;height:52px;border-top:1px solid var(--sunken)}
+.rank:first-child{border-top:0}
+.rank .p{width:28px;font-weight:800;color:var(--c500);text-align:center}
+.rank .w{flex:1;min-width:0;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank.me{font-weight:700}
+.noms{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.noms div{background:var(--surface);border-radius:16px;padding:12px}
+.noms b{display:block;font-size:14px}
+.noms span{font-size:12px;color:var(--muted)}
+.code{display:flex;gap:10px;justify-content:center;margin:16px 0}
+.code span{width:56px;height:68px;border-radius:16px;background:var(--surface);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:28px;color:var(--c500)}
+.center{text-align:center}
+.done{display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:40px;text-align:center}
+.done .ok{width:84px;height:84px;border-radius:42px;background:var(--c100);display:flex;align-items:center;justify-content:center;font-size:40px}
+.rows{background:var(--surface);border-radius:20px;padding:4px 16px}
+.rows div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--sunken);font-size:14.5px}
+.rows div:first-child{border-top:0}
+.rows span:first-child{color:var(--muted)}
+.rows span:last-child{text-align:right;font-weight:500}
+.screen{display:none;padding-top:4px}
+.screen.on{display:block}
+.bar-top{display:flex;align-items:center;gap:8px;height:52px}
+.bar-top .back{width:40px;height:40px;border-radius:20px;display:flex;align-items:center;justify-content:center;font-size:22px;background:var(--surface)}
+.bar-top h1{font-size:19px}
+.toast{position:fixed;left:16px;right:16px;bottom:96px;background:var(--ink);color:var(--page);padding:12px 16px;border-radius:14px;font-size:14px;z-index:20;opacity:0;transform:translateY(10px);transition:.2s;pointer-events:none;max-width:448px;margin:0 auto}
+.toast.on{opacity:1;transform:none}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;align-items:flex-end;z-index:15}
+.sheet.on{display:flex}
+.sheet .in{background:var(--page);border-radius:24px 24px 0 0;padding:20px 16px 32px;width:100%;max-width:480px;margin:0 auto;max-height:85vh;overflow:auto}
+.empty{padding:20px 4px;color:var(--muted);font-size:14px;text-align:center}
+.split{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center}
+.split .tot{font-weight:800;font-size:40px;line-height:1;text-align:center}
+.split .tot small{display:block;font-size:12px;font-weight:500;color:var(--muted)}
+.kv{display:flex;justify-content:space-between;font-size:13.5px;padding:3px 0}
+.kv span:last-child{font-weight:600}
+.month{font-size:12.5px;font-weight:600;color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin:14px 4px 6px}
+.loading{padding:80px 20px;text-align:center;color:var(--muted)}
+.err{color:var(--err);font-size:13.5px;margin:10px 4px 0;min-height:1em}
+</style>
+</head>
+<body>
+<div id="app" class="wrap"><div class="loading">Загружаю ВИШБанк…</div></div>
+<nav class="nav" id="nav" hidden>
+  <button data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Главная</button>
+  <button data-tab="shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>Магазин</button>
+  <button data-tab="rating"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>Рейтинг</button>
+  <button data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>История</button>
+</nav>
+<div class="toast" id="toast"></div>
+<div class="sheet" id="sheet"><div class="in" id="sheetIn"></div></div>
+<script>
+"use strict";
+(function () {
+  // ---------- платформа ----------
+  var hash = location.hash.slice(1);
+  var hp = new URLSearchParams(hash);
+  var PLATFORM = hp.has("WebAppData") || /[?&]platform=max/.test(location.search) ? "max" : "tg";
+  var SDK = PLATFORM === "max" ? "https://st.max.ru/js/max-web-app.js" : "https://telegram.org/js/telegram-web-app.js";
+  var app = null; // Telegram.WebApp или window.WebApp (МАКС)
+  var initData = PLATFORM === "max" ? (hp.get("WebAppData") || "") : (hp.get("tgWebAppData") || "");
+
+  function sdk() { return PLATFORM === "max" ? window.WebApp : (window.Telegram && window.Telegram.WebApp); }
+
+  function boot() {
+    app = sdk() || null;
+    if (app && app.initData) initData = app.initData;
+    try { app && app.ready && app.ready(); } catch (e) {}
+    try { app && app.expand && app.expand(); } catch (e) {}
+    theme();
+    try { app && app.onEvent && app.onEvent("themeChanged", theme); } catch (e) {}
+    try { app && app.BackButton && app.BackButton.onClick(back); } catch (e) {}
+    load();
+  }
+  // Тема: в Telegram — colorScheme клиента; в МАКС и вне мессенджера — тема системы.
+  function theme() {
+    var dark = (app && app.colorScheme === "dark") || (!(app && app.colorScheme) && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.toggle("dark", !!dark);
+    var bg = dark ? "#170f12" : "#f7f3f4";
+    try { app && app.setHeaderColor && app.setHeaderColor(bg); app && app.setBackgroundColor && app.setBackgroundColor(bg); } catch (e) {}
+  }
+  var s = document.createElement("script");
+  s.src = SDK;
+  s.onload = boot;
+  s.onerror = boot; // без SDK страница всё равно работает: initData есть во фрагменте адреса
+  document.head.appendChild(s);
+
+  // ---------- утилиты ----------
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      var v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k === "text") el.textContent = v;
+      else if (k === "cls") el.className = v;
+      else if (k.slice(0, 2) === "on") el.addEventListener(k.slice(2), v);
+      else if (k === "style") el.setAttribute("style", v);
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+    for (var i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, c) {
+    if (c == null || c === false) return;
+    if (Array.isArray(c)) { c.forEach(function (x) { add(el, x); }); return; }
+    el.appendChild(typeof c === "object" ? c : document.createTextNode(String(c)));
+  }
+  function word(n) { var a = Math.abs(n) % 100, b = a % 10; if (a > 10 && a < 20) return "ВИШенок"; if (b === 1) return "ВИШенка"; if (b >= 2 && b <= 4) return "ВИШенки"; return "ВИШенок"; }
+  var MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+  var MONTHS1 = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+  function dateRu(iso) { var d = new Date(iso.length === 10 ? iso + "T12:00:00Z" : iso); return d.getDate() + " " + MONTHS[d.getMonth()]; }
+  function sign(n) { return n > 0 ? "+" + n : String(n); }
+  function card4(no) { return no.slice(0, 4) + " " + no.slice(4); }
+  function haptic(kind) { try { app && app.HapticFeedback && app.HapticFeedback.notificationOccurred(kind); } catch (e) {} }
+  var toastT = 0;
+  function toast(msg) { var t = document.getElementById("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove("on"); }, 3200); }
+
+  function api(op, data) {
+    var body = Object.assign({ initData: initData, platform: PLATFORM, op: op }, data || {});
+    return fetch("/vb/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return { error: "Сервер ответил непонятно." }; }).then(function (j) { if (!r.ok) throw new Error(j.error || "Ошибка " + r.status); return j; }); });
+  }
+
+  // Свои диалоги вместо confirm/prompt: в WebView мессенджеров системные окна работают не везде.
+  var sheet = document.getElementById("sheet"), sheetIn = document.getElementById("sheetIn"), sheetDone = null;
+  function closeSheet() { if (!sheet.classList.contains("on")) return false; sheet.classList.remove("on"); if (sheetDone) { var f = sheetDone; sheetDone = null; f(null); } return true; }
+  sheet.addEventListener("click", function (e) { if (e.target === sheet) closeSheet(); });
+  function ask(text, okLabel, withInput) {
+    return new Promise(function (resolve) {
+      var input = withInput ? h("input", { placeholder: withInput, maxlength: 200 }) : null;
+      sheetDone = resolve;
+      function done(v) { sheetDone = null; sheet.classList.remove("on"); resolve(v); }
+      sheetIn.replaceChildren(h("p", { style: "font-size:16px;font-weight:600;margin:0 4px 14px", text: text }), input,
+        h("div", { style: "display:flex;gap:8px;margin-top:14px" },
+          h("button", { cls: "btn ghost", style: "flex:1", onclick: function () { done(null); } }, "Отмена"),
+          h("button", { cls: "btn", style: "flex:1", onclick: function () { done(input ? input.value : true); } }, okLabel)));
+      sheet.classList.add("on");
+      if (input) setTimeout(function () { input.focus(); }, 50);
+    });
+  }
+
+  // ---------- состояние и навигация ----------
+  var S = null;          // ответ state
+  var tab = "home";
+  var stack = [];        // экраны поверх вкладок
+  var hidden = false;    // «Скрыть баланс»
+  var root = document.getElementById("app");
+  var nav = document.getElementById("nav");
+  nav.addEventListener("click", function (e) { var b = e.target.closest("button[data-tab]"); if (b) { stack = []; tab = b.getAttribute("data-tab"); render(); scrollTo(0, 0); } });
+
+  function open(screen, arg) { stack.push({ s: screen, a: arg }); render(); scrollTo(0, 0); }
+  function back() { if (closeSheet()) return; stack.pop(); render(); }
+  function reload(then) { return api("state").then(function (j) { S = j; if (then) then(); render(); }).catch(fail); }
+  function load() {
+    if (!initData) { root.replaceChildren(h("div", { cls: "loading" }, "Открой ВИШБанк из бота: «🗂 Ещё» → «🍒 ВИШБанк».")); return; }
+    // Куда открыть: start_param ссылки (t.me/бот?startapp=shop, max.ru/бот?startapp=shop) или ?start= в адресе.
+    var start = (app && app.initDataUnsafe && app.initDataUnsafe.start_param) || new URLSearchParams(location.search).get("start") || "";
+    reload(function () {
+      if (["home", "shop", "rating", "history"].indexOf(start) >= 0) tab = start;
+      else if (start === "staff" && S.staff) stack = [{ s: "staff" }];
+      else if (["claim", "card", "earn"].indexOf(start) >= 0 || (start === "transfer" && S.transfers.enabled)) stack = [{ s: start }];
+    });
+  }
+  function fail(e) { root.replaceChildren(h("div", { cls: "loading" }, e.message || String(e))); nav.hidden = true; }
+
+  function render() {
+    if (!S) return;
+    var top = stack[stack.length - 1];
+    try { if (app && app.BackButton) { if (top) app.BackButton.show(); else app.BackButton.hide(); } } catch (e) {}
+    if (!S.me) { nav.hidden = true; root.replaceChildren(onboarding()); return; }
+    nav.hidden = !!top;
+    nav.querySelectorAll("button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === tab); });
+    var v;
+    if (top) v = ({ card: cardScreen, claim: claimScreen, transfer: transferScreen, transferDone: transferDone, orderDone: orderDone, staff: staffScreen, earn: earnScreen })[top.s](top.a);
+    else v = ({ home: home, shop: shop, rating: rating, history: history })[tab]();
+    root.replaceChildren(v);
+  }
+
+  function bar(title) { return h("div", { cls: "bar-top" }, h("button", { cls: "back", "aria-label": "Назад", onclick: back }, "‹"), h("h1", { text: title })); }
+
+  var LOGO = '<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4c-1 6-4 10-7 13M16 4c2 6 4 10 7 14" fill="none" stroke="#2F6B2A" stroke-width="2" stroke-linecap="round"/><path d="M16 4c4-2.5 9-1.5 11 1.5-4 2.5-8 1.5-11-1.5z" fill="#3F6B1F"/><circle cx="9" cy="22" r="7" fill="#F0246C"/><circle cx="23" cy="23" r="7" fill="#B0283A"/><circle cx="6.6" cy="19.6" r="1.7" fill="#fff" opacity=".75"/><circle cx="20.6" cy="20.6" r="1.7" fill="#fff" opacity=".6"/></svg>';
+  function logo() { var d = h("span"); d.innerHTML = LOGO; return d.firstChild; }
+
+  // ---------- карта ----------
+  function bankCard(big) {
+    var me = S.me;
+    var rc = S.rating.course;
+    var el = h("button", { cls: "card", onclick: big ? null : function () { open("card"); } },
+      h("span", { cls: "deco1" }), h("span", { cls: "deco2" }), h("span", { cls: "deco3" }),
+      h("span", { cls: "row" }, h("span", { cls: "lbl", text: "ВИШ-карта · " + me.group }), h("img", { src: "/vb/img/logo.svg", alt: "ВИШ", width: 28, height: 28 })),
+      h("span", { cls: "sum" }, h("span", { cls: "big", text: hidden ? "••" : String(me.balance) }), h("span", { cls: "unit", text: word(me.balance) })),
+      h("span", { cls: "sub", text: big ? "можно обменять · в рейтинге " + me.rating : "можно обменять на мерч" }),
+      h("span", { cls: "foot" },
+        big ? h("span", { style: "font-weight:500;font-size:17px;letter-spacing:1px", text: card4(me.cardNo) }) : h("span", { cls: "chip", text: "🏆 Рейтинг " + me.rating + " · " + rc.place + "-е место на курсе" }),
+        big ? h("span", { style: "text-align:right;font-size:12px;line-height:1.2" }, "до", h("br"), S.yearEnd.slice(8, 10) + "." + S.yearEnd.slice(5, 7) + "." + S.yearEnd.slice(2, 4)) : h("span", { style: "letter-spacing:1px", text: "•• " + me.cardNo.slice(4) })));
+    return el;
+  }
+
+  function home() {
+    var me = S.me;
+    var lastOps = S.history.slice(0, 3);
+    return h("div", null,
+      h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк"), S.staff ? h("button", { cls: "round", "aria-label": "Оргкомитет", onclick: function () { open("staff"); } }, "🗂") : null),
+      h("div", { cls: "stories" },
+        story(h("div", { cls: "in", text: "+2…6" }), "Как заработать", function () { open("earn"); }),
+        story(h("div", { cls: "in" }, h("img", { src: "/vb/img/mug.jpg", alt: "" })), "Мерч ВИШ", function () { tab = "shop"; render(); }),
+        story(h("div", { cls: "in", style: "background:#8e1838;color:#ffd3e0;font-size:24px", text: "🏆" }), "Номинации", function () { tab = "rating"; render(); })),
+      me.linkState === "pending" ? h("div", { cls: "note", style: "background:var(--c100);color:var(--c700);padding:10px 14px;border-radius:14px;margin:12px 0 0" }, "Баланс уже виден. Обмен и переводы откроются, когда оргкомитет подтвердит, что это ты.") : null,
+      bankCard(false),
+      h("div", { cls: "burn" }, "🔥 Сгорят 31 августа — через " + S.burnDays + " " + days(S.burnDays)),
+      h("div", { cls: "actions" },
+        h("button", { cls: "act", onclick: function () { open("claim"); } }, h("span", { cls: "ic", text: "＋" }), "Подать заявку"),
+        h("button", { cls: "act", disabled: !S.transfers.enabled || me.linkState !== "confirmed", onclick: function () { if (!S.transfers.enabled) return toast("Переводы появятся после решения Старостата."); open("transfer"); } }, h("span", { cls: "ic", text: "⇄" }), "Перевести"),
+        h("button", { cls: "act", onclick: function () { open("card"); } }, h("span", { cls: "ic", text: "💳" }), "Моя карта")),
+      h("section", null, h("h2", { text: "Сколько дают за участие" }), scale()),
+      h("section", null,
+        h("div", { cls: "head" }, h("h2", { text: "Операции" }), h("button", { cls: "link", onclick: function () { tab = "history"; render(); } }, "Все")),
+        lastOps.length ? h("div", { cls: "list" }, lastOps.map(opRow)) : h("div", { cls: "box empty" }, "Пока пусто. Подай заявку за олимпиаду, конференцию или волонтёрство.")));
+  }
+  function story(inner, label, fn) { return h("button", { cls: "story", onclick: fn }, h("span", { cls: "ring" }, inner), label); }
+  function days(n) { var a = n % 100, b = n % 10; if (a > 10 && a < 20) return "дней"; if (b === 1) return "день"; if (b >= 2 && b <= 4) return "дня"; return "дней"; }
+  function scale() { return h("div", { cls: "scale" }, S.levels.map(function (l) { return h("div", null, h("b", { text: "+" + l.points }), h("span", { text: l.title })); })); }
+
+  function opRow(o) {
+    var icon = { earn: "🍒", claim: o.state === "rejected" ? "✕" : "⏳", spend: "🎁", transfer: "⇄", penalty: "⚠️" }[o.type] || "•";
+    var val = o.type === "claim" ? (o.state === "pending" ? "+" + o.balance : "—") : sign(o.balance || o.rating);
+    var cls = o.type === "claim" ? "wait" : (o.balance || o.rating) > 0 ? "plus" : "minus";
+    var sub = o.sub + (o.type !== "claim" ? " · " + dateRu(o.at) : "");
+    return h("div", { cls: "li" }, h("span", { cls: "dot" + (o.type === "earn" ? " ok" : ""), text: icon }), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title }), h("span", { cls: "s", text: sub })), h("span", { cls: "v " + cls, text: val }));
+  }
+
+  function cardScreen() {
+    var me = S.me;
+    return h("div", { cls: "screen on" }, bar("ВИШ-карта"), bankCard(true),
+      h("div", { cls: "actions", style: "margin-top:16px" },
+        h("button", { cls: "act", onclick: function () { hidden = !hidden; render(); } }, h("span", { cls: "ic", text: hidden ? "👁" : "🙈" }), hidden ? "Показать" : "Скрыть баланс"),
+        h("button", { cls: "act", onclick: function () { copy(me.cardNo); } }, h("span", { cls: "ic", text: "⧉" }), "Копировать №"),
+        h("button", { cls: "act", disabled: !S.transfers.enabled || me.linkState !== "confirmed", onclick: function () { if (S.transfers.enabled) open("transfer"); } }, h("span", { cls: "ic", text: "⇄" }), "Перевести")),
+      h("section", null, h("div", { cls: "rows" },
+        h("div", null, h("span", { text: "Владелец" }), h("span", { text: me.fio })),
+        h("div", null, h("span", { text: "Номер для переводов" }), h("span", { text: card4(me.cardNo) })),
+        h("div", null, h("span", { text: "Группа" }), h("span", { text: me.group + (me.course ? " · " + me.course + " курс" : "") })),
+        h("div", null, h("span", { text: "Действует до" }), h("span", { text: dateRu(S.yearEnd) + " " + S.yearEnd.slice(0, 4) })),
+        h("div", null, h("span", { text: "Статус" }), h("span", { text: me.linkState === "confirmed" ? "Активна" : "Ждёт подтверждения" })))),
+      h("p", { cls: "note", text: "31 августа остаток для обмена обнуляется — п. 3.9 Положения о премии. Обмен на мерч место в рейтинге не меняет (п. 3.7)." }));
+  }
+  function copy(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast("Номер скопирован"); }, function () { toast(t); }); }
+
+  // ---------- история ----------
+  var hFilter = "all";
+  function history() {
+    var F = { all: function () { return true; }, earn: function (o) { return o.type === "earn" || o.type === "claim" || o.type === "penalty"; }, spend: function (o) { return o.type === "spend"; }, transfer: function (o) { return o.type === "transfer"; } };
+    var items = S.history.filter(F[hFilter]);
+    var cats = {}; S.categories.forEach(function (c) { cats[c.id] = c.title; }); cats.import = "До ВИШБанка"; cats.other = "Другое";
+    var earned = 0; for (var k in S.breakdown) earned += S.breakdown[k];
+    var groups = [], last = "";
+    items.forEach(function (o) { var d = new Date(o.at), key = MONTHS1[d.getMonth()]; if (key !== last) { groups.push(h("div", { cls: "month", text: key })); groups.push(h("div", { cls: "list" })); last = key; } groups[groups.length - 1].appendChild(opRow(o)); });
+    return h("div", null,
+      h("div", { cls: "top" }, h("h1", { text: "История" })),
+      h("div", { cls: "seg" }, [["all", "Все"], ["earn", "Начисления"], ["spend", "Обмен"], ["transfer", "Переводы"]].map(function (x) { return h("button", { cls: hFilter === x[0] ? "on" : "", onclick: function () { hFilter = x[0]; render(); } }, x[1]); })),
+      h("div", { cls: "box", style: "margin-top:12px" }, h("div", { cls: "split" },
+        h("div", { cls: "tot" }, String(earned), h("small", { text: "заработано" })),
+        h("div", null, Object.keys(S.breakdown).map(function (k) { return h("div", { cls: "kv" }, h("span", { text: cats[k] || k }), h("span", { text: String(S.breakdown[k]) })); }),
+          S.spent ? h("div", { cls: "kv", style: "margin-top:6px;border-top:1px solid var(--sunken);padding-top:6px" }, h("span", { text: "Обменяно на мерч" }), h("span", { text: String(S.spent) })) : null))),
+      S.orders.filter(function (o) { return o.state === "booked"; }).length && hFilter !== "transfer" ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, S.orders.filter(function (o) { return o.state === "booked"; }).map(orderRow))) : null,
+      groups.length ? groups : h("div", { cls: "empty" }, "Здесь пока ничего."));
+  }
+  function orderRow(o) {
+    return h("div", { cls: "li" }, h("span", { cls: "dot", text: "🎁" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title }), h("span", { cls: "s", text: "код " + o.code + " · назови старосте" })), h("button", { cls: "link", onclick: function () { cancelOrder(o.id); } }, "Отменить"));
+  }
+  function cancelOrder(id) {
+    ask("Отменить обмен и вернуть ВИШенки?", "Отменить обмен").then(function (ok) { if (ok) api("cancelOrder", { id: id }).then(function () { toast("Обмен отменён, ВИШенки вернулись"); stack = []; reload(); }).catch(function (e) { toast(e.message); }); });
+  }
+
+  // ---------- рейтинг ----------
+  var rScope = "course";
+  function rating() {
+    var r = S.rating[rScope];
+    var next = r.place > 1 && r.gap > 0 ? "До " + (r.place - 1) + "-го места — ещё " + r.gap + " " + word(r.gap) : r.place === 1 ? "Ты первый — держи темп!" : "";
+    return h("div", null,
+      h("div", { cls: "top" }, h("h1", { text: "Рейтинг" }), h("div", { cls: "seg", style: "width:200px" }, [["course", (S.me.course || "") + " курс"], ["all", "Вся ВИШ"]].map(function (x) { return h("button", { cls: rScope === x[0] ? "on" : "", onclick: function () { rScope = x[0]; render(); } }, x[1]); }))),
+      h("div", { cls: "place" }, h("div", { style: "display:flex;justify-content:space-between;font-size:13.5px" }, h("span", { text: rScope === "course" ? "Твоё место на курсе" : "Твоё место в ВИШ" }), h("span", { text: "за учебный год" })),
+        h("div", { style: "display:flex;justify-content:space-between;align-items:baseline;margin-top:8px" }, h("span", { cls: "n", text: String(r.place) }), h("span", { style: "font-weight:800;font-size:28px", text: String(S.me.rating) })),
+        h("div", { style: "font-size:13.5px;margin-top:6px", text: next })),
+      h("section", null, h("div", { cls: "list" }, r.top.map(function (x) { return h("div", { cls: "rank" + (x.me ? " me" : "") }, h("span", { cls: "p", text: String(x.place) }), h("span", { cls: "w", text: x.name + " · " + x.group }), h("span", { style: "font-weight:700", text: String(x.rating) })); }))),
+      h("section", null, h("h2", { text: "Премия «ВИШенка» · номинации" }), h("div", { cls: "noms" }, S.nominations.map(function (n) { return h("div", null, h("b", { text: n.title }), h("span", { text: n.about })); }))),
+      h("p", { cls: "note", text: "Победители — в каждой номинации, награждение 1 сентября. Рейтинг — сумма заработанных ВИШенок за год; обмен и переводы его не меняют." }));
+  }
+
+  // ---------- магазин ----------
+  function shop() {
+    var bal = S.me.balance, items = S.shop;
+    var goal = items.filter(function (i) { return i.price > bal; }).sort(function (a, b) { return a.price - b.price; })[0];
+    var booked = S.orders.filter(function (o) { return o.state === "booked"; });
+    return h("div", null,
+      h("div", { cls: "top" }, h("h1", { text: "Магазин" }), h("span", { style: "font-weight:800;font-size:19px;color:var(--c500)", text: "🍒 " + bal })),
+      goal ? h("div", { cls: "goal" }, h("div", { style: "display:flex;justify-content:space-between;font-size:14px" }, h("span", { text: "Цель: " + goal.title.toLowerCase() }), h("b", { text: bal + " из " + goal.price })), h("div", { cls: "bar" }, h("i", { style: "width:" + Math.min(100, Math.round(bal / goal.price * 100)) + "%" }))) : null,
+      booked.length ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, booked.map(orderRow))) : null,
+      items.length ? h("section", null, h("div", { cls: "grid2" }, items.map(function (i) {
+        var can = bal >= i.price && i.stock > 0 && S.me.linkState === "confirmed";
+        var label = i.stock <= 0 ? "Закончилось" : bal >= i.price ? "Обменять за " + i.price : i.price + " · не хватает " + (i.price - bal);
+        return h("div", { cls: "item" }, i.photo ? h("img", { src: "/vb/img/" + i.photo + ".jpg", alt: "", loading: "lazy" }) : h("div", { cls: "ph", text: "🎁" }),
+          h("div", { cls: "b" }, h("div", { cls: "n" }, h("b", { text: i.title }), h("span", { text: i.stock + " шт." })),
+            h("button", { cls: "go" + (can ? "" : " no"), onclick: function () { if (!can) { if (S.me.linkState !== "confirmed" && bal >= i.price) toast("Обмен откроется после подтверждения карты."); return; } buy(i); } }, label)));
+      }))) : h("div", { cls: "box empty", style: "margin-top:12px" }, "Мерч скоро появится — оргкомитет заполняет витрину."),
+      h("p", { cls: "note", text: "Обмен не меняет место в рейтинге (п. 3.7). Бронь можно отменить до выдачи — ВИШенки вернутся." }));
+  }
+  function buy(i) {
+    ask("Обменять " + i.price + " " + word(i.price) + " на «" + i.title + "»? Рейтинг не изменится.", "Обменять").then(function (ok) {
+      if (ok) api("order", { id: i.id }).then(function (r) { haptic("success"); reload(function () { stack = [{ s: "orderDone", a: r.order }]; }); }).catch(function (e) { haptic("error"); toast(e.message); });
+    });
+  }
+  function orderDone(o) {
+    return h("div", { cls: "screen on" },
+      h("div", { cls: "done" }, h("div", { cls: "ok", text: "🎁" }), h("h1", { text: "Забронировано: " + o.title }), h("p", { cls: "note", style: "margin:0", text: "Списано " + o.price + " " + word(o.price) + ", осталось " + S.me.balance + ". Место в рейтинге не изменилось." })),
+      h("section", { cls: "center" }, h("h2", { text: "Код получения · заказ № " + o.id }), h("div", { cls: "code" }, o.code.split("").map(function (c) { return h("span", { text: c }); })),
+        h("p", { cls: "note", text: "Назови код старосте курса — он отметит выдачу, и бот пришлёт подтверждение." })),
+      h("section", null, h("button", { cls: "btn", onclick: function () { stack = []; tab = "shop"; render(); } }, "Готово")),
+      h("section", { cls: "center" }, h("button", { cls: "link", onclick: function () { cancelOrder(o.id); } }, "Отменить обмен и вернуть " + o.price)));
+  }
+
+  // ---------- как заработать ----------
+  function earnScreen() {
+    return h("div", { cls: "screen on" }, bar("Как заработать"),
+      h("div", { cls: "box" }, h("p", { text: "ВИШенки дают за участие в учебной, научной, общественной, спортивной жизни и в мероприятиях ВИШ. Сколько — зависит от уровня:" }), h("div", { style: "margin-top:12px" }, scale())),
+      h("section", null, h("div", { cls: "rows" },
+        h("div", null, h("span", { text: "1. Участвуй" }), h("span", { text: "олимпиада, конференция, волонтёрство, спорт" })),
+        h("div", null, h("span", { text: "2. Подай заявку" }), h("span", { text: "здесь, в течение 14 дней" })),
+        h("div", null, h("span", { text: "3. Отдай документ" }), h("span", { text: "старосте курса, бумагой" })),
+        h("div", null, h("span", { text: "4. Получи ВИШенки" }), h("span", { text: "бот пришлёт, когда одобрят" })))),
+      h("p", { cls: "note", text: "🍒 в анонсе канала ВИШ значит, что за участие начисляют ВИШенки. Положение о премии «ВИШенка», п. 3.5 и Приложение № 1." }),
+      h("section", null, h("button", { cls: "btn", onclick: function () { stack = [{ s: "claim" }]; render(); } }, "Подать заявку")));
+  }
+
+  // ---------- заявка ----------
+  var claimDraft = null;
+  function claimScreen() {
+    if (!claimDraft) claimDraft = { title: "", date: S.today, category: "", level: "" };
+    var d = claimDraft;
+    var lvl = S.levels.filter(function (l) { return l.id === d.level; })[0];
+    var deadline = (function () { var t = new Date(d.date + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + 14); return dateRu(t.toISOString()); })();
+    var err = h("div", { cls: "err" });
+    var send = h("button", { cls: "btn", onclick: function () {
+      send.disabled = true;
+      api("claim", d).then(function (r) { haptic("success"); claimDraft = null; toast("Заявка отправлена: +" + r.points + " после одобрения"); stack = []; reload(); })
+        .catch(function (e) { haptic("error"); err.textContent = e.message; send.disabled = false; });
+    } }, "Отправить старосте" + (lvl ? " · +" + lvl.points : ""));
+    return h("div", { cls: "screen on" }, bar("Заявка на ВИШенки"),
+      h("div", { cls: "field" }, h("label", { text: "Что было" }), h("input", { value: d.title, maxlength: 120, placeholder: "Городская олимпиада по физике", oninput: function (e) { d.title = e.target.value; } })),
+      h("div", { cls: "field" }, h("label", { text: "Когда · подать до " + deadline }), h("input", { type: "date", value: d.date, max: S.today, onchange: function (e) { d.date = e.target.value; render(); } })),
+      h("div", { cls: "field" }, h("label", { text: "Направление" }), h("div", { cls: "pills" }, S.categories.map(function (c) { return h("button", { cls: "pill" + (d.category === c.id ? " on" : ""), onclick: function () { d.category = c.id; render(); } }, c.title); }))),
+      h("div", { cls: "field" }, h("label", { text: "Уровень" }), h("div", { cls: "pills" }, S.levels.map(function (l) { return h("button", { cls: "pill" + (d.level === l.id ? " on" : ""), onclick: function () { d.level = l.id; render(); } }, "+" + l.points + " " + l.title); }))),
+      h("p", { cls: "note", text: "Бумажный документ (грамоту, сертификат) всё равно отдай старосте курса в течение 14 дней — так требует Положение (п. 3.5)." }),
+      err, h("section", null, send));
+  }
+
+  // ---------- перевод ----------
+  var tr = null;
+  function transferScreen() {
+    if (!tr) tr = { q: "", found: [], to: null, amount: 2, message: "" };
+    var left = S.transferLeft, err = h("div", { cls: "err" });
+    var list = h("div", { cls: "list", style: "margin-top:10px" });
+    function draw() {
+      list.replaceChildren();
+      list.hidden = !tr.found.length;
+      tr.found.forEach(function (p) { list.appendChild(h("button", { cls: "li", style: "width:100%;text-align:left", onclick: function () { tr.to = p; tr.found = []; render(); } }, h("span", { cls: "dot", text: p.name[0] }), h("span", { cls: "tx" }, h("span", { cls: "t", text: p.name }), h("span", { cls: "s", text: p.group + (p.mine ? " · твоя группа" : "") })))); });
+    }
+    var tmr = 0;
+    var search = h("input", { value: tr.q, placeholder: "Фамилия или номер карты", oninput: function (e) { tr.q = e.target.value; clearTimeout(tmr); tmr = setTimeout(function () { api("recipients", { q: tr.q }).then(function (r) { tr.found = r.found; draw(); }).catch(function (e) { err.textContent = e.message; }); }, 300); } });
+    draw();
+    var btn = h("button", { cls: "btn", disabled: !tr.to, onclick: function () {
+      btn.disabled = true;
+      api("transfer", { to: tr.to.id, amount: tr.amount, message: tr.message }).then(function (r) { haptic("success"); tr = null; reload(function () { stack = [{ s: "transferDone", a: r }]; }); })
+        .catch(function (e) { haptic("error"); err.textContent = e.message; btn.disabled = false; });
+    } }, "Перевести " + tr.amount + " " + word(tr.amount));
+    return h("div", { cls: "screen on" }, bar("Перевод вишевцу"),
+      h("div", { cls: "field" }, h("label", { text: "Кому" }), tr.to ? h("div", { cls: "list" }, h("div", { cls: "li" }, h("span", { cls: "dot ok", text: tr.to.name[0] }), h("span", { cls: "tx" }, h("span", { cls: "t", text: tr.to.name }), h("span", { cls: "s", text: tr.to.group })), h("button", { cls: "link", onclick: function () { tr.to = null; render(); } }, "Другой"))) : [search, list]),
+      h("div", { cls: "field" }, h("label", { text: "Сколько · доступно " + S.me.balance + ", в этом месяце ещё " + left }),
+        h("div", { cls: "pills" }, [1, 2, 5].map(function (n) { return h("button", { cls: "pill" + (tr.amount === n ? " on" : ""), disabled: n > left, onclick: function () { tr.amount = n; render(); } }, String(n)); }),
+          h("input", { type: "number", min: 1, max: left, value: tr.amount, style: "width:90px", onchange: function (e) { tr.amount = Math.max(1, parseInt(e.target.value, 10) || 1); render(); } }))),
+      h("div", { cls: "field" }, h("label", { text: "Сообщение получателю" }), h("input", { value: tr.message, maxlength: 100, placeholder: "Спасибо за конспект", oninput: function (e) { tr.message = e.target.value; } })),
+      h("p", { cls: "note", text: "Переводится только то, что можно обменять. Рейтинг не меняется ни у тебя, ни у получателя. До " + S.transfers.limit + " " + word(S.transfers.limit) + " в месяц." }),
+      err, h("section", null, btn));
+  }
+  function transferDone(r) {
+    return h("div", { cls: "screen on" },
+      h("div", { cls: "done" }, h("div", { cls: "ok", text: "✓" }), h("h1", { text: "Перевод выполнен" }), h("div", { style: "font-weight:800;font-size:36px;color:var(--c500)", text: r.amount + " " + word(r.amount) }), h("div", { text: r.to.name + " · " + r.to.group })),
+      h("section", null, h("div", { cls: "rows" },
+        r.message ? h("div", null, h("span", { text: "Сообщение" }), h("span", { text: r.message })) : null,
+        h("div", null, h("span", { text: "Осталось для обмена" }), h("span", { text: String(S.me.balance) })),
+        h("div", null, h("span", { text: "Рейтинг" }), h("span", { text: S.me.rating + ", без изменений" })))),
+      h("section", null, h("button", { cls: "btn", onclick: function () { stack = []; render(); } }, "Готово")));
+  }
+
+  // ---------- первый вход ----------
+  var ob = { q: "", found: null, mode: "find", fio: "" };
+  function onboarding() {
+    var o = S.onboarding || {};
+    var err = h("div", { cls: "err" });
+    if (!o.groupKey) return h("div", null, h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк")), h("div", { cls: "box", style: "margin-top:20px" }, h("p", { text: "Сначала выбери свою группу в боте — команда /group. Потом открой ВИШБанк снова." })));
+    var list = h("div");
+    function draw() {
+      list.replaceChildren();
+      if (!ob.found) return;
+      if (!ob.found.length) list.appendChild(h("div", { cls: "empty" }, "В списке премии " + o.groupTitle + " такой фамилии нет."));
+      ob.found.forEach(function (p) {
+        list.appendChild(h("div", { cls: "list", style: "margin-top:10px" }, h("div", { cls: "li" }, h("span", { cls: "dot ok", text: "?" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: p.name }), h("span", { cls: "s", text: o.groupTitle + " · в списке премии" })),
+          p.taken ? h("span", { cls: "s", text: "уже привязан" }) : h("button", { cls: "btn small", onclick: function () { api("link", { id: p.id }).then(function () { haptic("success"); reload(); }).catch(function (e) { err.textContent = e.message; }); } }, "Это я"))));
+      });
+    }
+    draw();
+    var tmr = 0;
+    var body = ob.mode === "find"
+      ? [h("div", { cls: "field" }, h("label", { text: "Фамилия" }), h("input", { value: ob.q, placeholder: "Иванов", autocomplete: "family-name", oninput: function (e) { ob.q = e.target.value; clearTimeout(tmr); tmr = setTimeout(function () { if (ob.q.trim().length < 2) { ob.found = null; draw(); return; } api("find", { q: ob.q }).then(function (r) { ob.found = r.found; draw(); }).catch(function (e) { err.textContent = e.message; }); }, 300); } })), list,
+         h("section", { cls: "center" }, h("button", { cls: "link", onclick: function () { ob.mode = "new"; render(); } }, "Меня нет в списке"))]
+      : [h("div", { cls: "field" }, h("label", { text: "Фамилия, имя и отчество" }), h("input", { value: ob.fio, placeholder: "Иванов Иван Иванович", oninput: function (e) { ob.fio = e.target.value; } })),
+         h("section", null, h("button", { cls: "btn", onclick: function () { api("linkNew", { fio: ob.fio }).then(function () { haptic("success"); reload(); }).catch(function (e) { err.textContent = e.message; }); } }, "Завести карту")),
+         h("section", { cls: "center" }, h("button", { cls: "link", onclick: function () { ob.mode = "find"; render(); } }, "Найти себя в списке"))];
+    return h("div", null,
+      h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк")),
+      h("div", { style: "margin-top:8px" }, h("h1", { text: "Твои ВИШенки, мерч и рейтинг премии — в одном месте" }), h("p", { cls: "note", style: "margin-left:0", text: "Найдём тебя в списке премии." })),
+      h("div", { cls: "rows", style: "margin-top:16px" }, h("div", null, h("span", { text: "Группа · из настроек бота" }), h("span", { text: o.groupTitle }))),
+      body, err,
+      h("p", { cls: "note", text: "Оргкомитет одним нажатием подтвердит, что это ты. До этого баланс уже виден, а обмен и переводы откроются после подтверждения." }));
+  }
+
+  // ---------- оргкомитет ----------
+  var st = { tab: "claims", data: null, q: "", found: [], member: null, points: 2, category: "vish", title: "" };
+  function staffScreen() {
+    var err = h("div", { cls: "err" });
+    var body = h("div");
+    if (!st.data) { api("staff").then(function (d) { st.data = d; render(); }).catch(function (e) { err.textContent = e.message; }); body.appendChild(h("div", { cls: "empty" }, "Загружаю…")); }
+    else body.appendChild(({ claims: staffClaims, links: staffLinks, issue: staffIssue, award: staffAward })[st.tab](err));
+    function refresh() { st.data = null; render(); }
+    staffScreen.refresh = refresh;
+    var d = st.data || { claims: [], links: [], orders: [], scope: 0 };
+    return h("div", { cls: "screen on" }, bar("Оргкомитет премии" + (d.scope ? " · " + d.scope + " курс" : "")),
+      h("div", { cls: "seg" }, [["claims", "Заявки · " + d.claims.length], ["links", "Карты · " + d.links.length], ["issue", "Выдача · " + d.orders.length], ["award", "Начислить"]].map(function (x) { return h("button", { cls: st.tab === x[0] ? "on" : "", style: "font-size:12.5px", onclick: function () { st.tab = x[0]; render(); } }, x[1]); })),
+      err, body);
+  }
+  function act(op, data, okMsg) {
+    return api(op, data).then(function (r) { haptic("success"); if (okMsg) toast(okMsg); st.data = null; S && reload(); return r; }).catch(function (e) { haptic("error"); toast(e.message); });
+  }
+  function staffClaims() {
+    if (!st.data.claims.length) return h("div", { cls: "empty" }, "Новых заявок нет.");
+    return h("div", null, st.data.claims.map(function (c) {
+      return h("div", { cls: "box", style: "margin-top:10px" },
+        h("div", { style: "display:flex;justify-content:space-between;gap:8px" }, h("div", null, h("b", { text: c.who }), h("div", { cls: "s", style: "font-size:12.5px;color:var(--muted)", text: c.group + " · подана " + dateRu(c.at) })), h("b", { style: "color:var(--c500);font-size:19px", text: "+" + c.points })),
+        h("p", { style: "margin-top:8px", text: c.title }),
+        h("div", { style: "font-size:13px;color:var(--muted)", text: dateRu(c.date) + " · " + c.category.toLowerCase() + " · " + c.level }),
+        h("div", { style: "display:flex;gap:8px;margin-top:12px" },
+          h("button", { cls: "btn ghost small", style: "flex:1", onclick: function () { ask("Отклонить заявку? Причину увидит студент.", "Отклонить", "Причина, например: нет оригинала").then(function (why) { if (why !== null) act("reject", { id: c.id, reason: why }, "Отклонено"); }); } }, "Отклонить…"),
+          h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("approve", { id: c.id }, "Начислено +" + c.points); } }, "Начислить +" + c.points)));
+    }), h("p", { cls: "note", text: "Перед начислением проверь бумажный оригинал (п. 3.5)." }));
+  }
+  function staffLinks() {
+    if (!st.data.links.length) return h("div", { cls: "empty" }, "Новых привязок нет.");
+    return h("div", null, st.data.links.map(function (m) {
+      return h("div", { cls: "box", style: "margin-top:10px" }, h("b", { text: m.who }), h("div", { style: "font-size:13px;color:var(--muted)", text: m.group }),
+        h("div", { style: "display:flex;gap:8px;margin-top:12px" },
+          h("button", { cls: "btn ghost small", style: "flex:1", onclick: function () { act("confirmLink", { id: m.id, yes: false }, "Отклонено"); } }, "Не он"),
+          h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("confirmLink", { id: m.id, yes: true }, "Подтверждено"); } }, "Подтвердить")));
+    }), h("p", { cls: "note", text: "Подтверди, только если знаешь, что этот аккаунт — правда этот студент." }));
+  }
+  function staffIssue(err) {
+    var code = h("input", { inputmode: "numeric", maxlength: 4, placeholder: "Код из 4 цифр", style: "font-size:24px;text-align:center;letter-spacing:8px" });
+    return h("div", null,
+      h("div", { cls: "field" }, h("label", { text: "Код получения, который назвал студент" }), code),
+      h("section", null, h("button", { cls: "btn", onclick: function () { act("issue", { code: code.value }).then(function (r) { if (r) toast("Выдано: " + r.title + " — " + r.who); }); } }, "Отметить выдачу")),
+      st.data.orders.length ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, st.data.orders.map(function (o) {
+        return h("div", { cls: "li" }, h("span", { cls: "dot", text: "🎁" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title + " · " + o.price }), h("span", { cls: "s", text: o.who + " · " + o.group })), h("button", { cls: "link", onclick: function () { ask("Снять бронь и вернуть ВИШенки студенту?", "Снять").then(function (ok) { if (ok) act("staffCancel", { id: o.id }, "Бронь снята"); }); } }, "Снять"));
+      }))) : null);
+  }
+  function staffAward(err) {
+    var list = h("div", { cls: "list", style: "margin-top:10px" });
+    function draw() { list.replaceChildren(); list.hidden = !st.found.length; st.found.forEach(function (m) { list.appendChild(h("button", { cls: "li", style: "width:100%;text-align:left", onclick: function () { st.member = m; st.found = []; render(); } }, h("span", { cls: "tx" }, h("span", { cls: "t", text: m.who }), h("span", { cls: "s", text: m.group })))); }); }
+    draw();
+    var tmr = 0;
+    return h("div", null,
+      h("div", { cls: "field" }, h("label", { text: "Кому" }), st.member ? h("div", { cls: "list" }, h("div", { cls: "li" }, h("span", { cls: "tx" }, h("span", { cls: "t", text: st.member.who }), h("span", { cls: "s", text: st.member.group })), h("button", { cls: "link", onclick: function () { st.member = null; render(); } }, "Другой")))
+        : [h("input", { value: st.q, placeholder: "Фамилия", oninput: function (e) { st.q = e.target.value; clearTimeout(tmr); tmr = setTimeout(function () { api("staffFind", { q: st.q }).then(function (r) { st.found = r.found; draw(); }); }, 300); } }), list]),
+      h("div", { cls: "field" }, h("label", { text: "Сколько (минус — штраф, п. 3.11)" }), h("input", { type: "number", value: st.points, min: -50, max: 50, onchange: function (e) { st.points = parseInt(e.target.value, 10) || 0; } })),
+      h("div", { cls: "field" }, h("label", { text: "Направление" }), h("div", { cls: "pills" }, st.data.categories.map(function (c) { return h("button", { cls: "pill" + (st.category === c.id ? " on" : ""), onclick: function () { st.category = c.id; render(); } }, c.title); }))),
+      h("div", { cls: "field" }, h("label", { text: "За что" }), h("input", { value: st.title, maxlength: 120, placeholder: "Волонтёр на дне открытых дверей", oninput: function (e) { st.title = e.target.value; } })),
+      h("section", null, h("button", { cls: "btn", onclick: function () { if (!st.member) return toast("Выбери студента"); act("award", { member: st.member.id, points: st.points, category: st.category, title: st.title }, "Готово").then(function (r) { if (r) { st.member = null; st.title = ""; } }); } }, "Провести")));
+  }
+})();
+</script>
+</body>
+</html>

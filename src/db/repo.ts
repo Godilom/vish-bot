@@ -535,6 +535,12 @@ export class Repo {
     return uid;
   }
 
+  /** uid человека из МАКС, если он уже писал боту; null — не писал (мини-приложение ВИШБанка). */
+  knownMaxUid(maxId: number): number | null {
+    const row = this.db.prepare("SELECT uid FROM max_users WHERE max_id = ?").get(maxId) as { uid: number } | undefined;
+    return row?.uid ?? null;
+  }
+
   /** id в МАКС по внутреннему uid; null — такого человека бот не знает. */
   maxIdOf(uid: number): number | null {
     const row = this.db.prepare("SELECT max_id AS maxId FROM max_users WHERE uid = ?").get(uid) as { maxId: number } | undefined;

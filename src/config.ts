@@ -112,6 +112,16 @@ const schema = z.object({
   AI_DAILY_LIMIT_PER_USER: num(z.coerce.number().int().nonnegative().default(10)),
   AI_DAILY_LIMIT_GLOBAL: num(z.coerce.number().int().nonnegative().default(300)),
   /**
+   * ВИШБанк (решение 164): переводы ВИШенок между студентами. Положение о
+   * премии их не предусматривает — включать только по решению Старостата.
+   */
+  VB_TRANSFERS: z
+    .string()
+    .default("FALSE")
+    .transform((v) => ["1", "true", "yes", "on", "да"].includes(v.trim().toLowerCase())),
+  /** Сколько ВИШенок один человек может перевести за календарный месяц. */
+  VB_TRANSFER_LIMIT: num(z.coerce.number().int().positive().catch(10)),
+  /**
    * Глобальный поиск студентов ("сыск"): TRUE включает раздел целиком, FALSE
    * прячет его полностью — ни кнопок, ни команд, ни колбэков.
    */

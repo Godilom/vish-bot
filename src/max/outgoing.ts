@@ -96,7 +96,7 @@ function isOwnMenu(d: OutgoingDeps, uid: number, markup: unknown): boolean {
 function buttonsFor(d: OutgoingDeps, uid: number, markup: unknown, silent = false): MaxButton[][] | null {
   const reply = !!markup && typeof markup === "object" && "keyboard" in markup;
   if (reply && !isOwnMenu(d, uid, markup)) return markupToButtons(markup);
-  const own = hasOwnMarkup(markup) && !reply ? markupToButtons(markup) : null;
+  const own = hasOwnMarkup(markup) && !reply ? markupToButtons(markup, d.maxUsername()) : null;
   if (!own && silent) return null;
   if (!own) return [[MENU_BACK]];
   const rows = [...own, [MENU_BACK]];

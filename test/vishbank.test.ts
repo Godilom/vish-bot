@@ -1,0 +1,274 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
+import type { Server } from "node:http";
+import { InlineKeyboard } from "grammy";
+import { openDatabase } from "../src/db/index.js";
+import { Repo } from "../src/db/repo.js";
+import type { LogicalGroup } from "../src/schedule/groups.js";
+import { findGroup } from "../src/schedule/groups.js";
+import type { ScheduleService } from "../src/schedule/service.js";
+import { createHttpServer } from "../src/http/server.js";
+import { markupToButtons } from "../src/max/format.js";
+import { MAX_UID_BASE } from "../src/max/store.js";
+import { VbStore } from "../src/vishbank/store.js";
+import { VishBank, type VbDeps } from "../src/vishbank/service.js";
+import { authVb } from "../src/vishbank/auth.js";
+import { vbApi } from "../src/vishbank/api.js";
+import { vbAsset } from "../src/vishbank/assets.js";
+import { academicYear, claimDateProblem, cleanFio, daysToBurn, shortName, vishenok } from "../src/vishbank/rules.js";
+
+const TG = "123456:VB_TEST_TOKEN_abcdefghij";
+const MAX = "max-bot-token-xyz";
+const g = (n: number, intake: number, course: number): LogicalGroup => ({ key: `виш-${n}-${intake}`, title: `ВИШ-${n}-${intake}`, prefix: "ВИШ", number: n, intake, course, portalIds: [], portalNames: [] });
+const GROUPS = [g(12, 25, 2), g(14, 25, 2), g(11, 24, 3)];
+// 4 декабря 2026, 12:00 МСК
+const NOW = Date.UTC(2026, 11, 4, 9);
+
+function sign(token: string, userId: number, now = NOW): string {
+  const fields: Record<string, string> = { auth_date: String(Math.floor(now / 1000)), query_id: "q1", user: JSON.stringify({ id: userId, first_name: "S" }) };
+  const pairs = Object.entries(fields).map(([k, v]) => `${k}=${v}`).sort();
+  const secret = createHmac("sha256", "WebAppData").update(token).digest();
+  const hash = createHmac("sha256", secret).update(pairs.join("\n")).digest("hex");
+  return new URLSearchParams({ ...fields, hash }).toString();
+}
+
+function setup(over: Partial<VbDeps> = {}) {
+  const db = openDatabase(":memory:");
+  const repo = new Repo(db);
+  const store = new VbStore(db);
+  const sent: Array<{ uid: number; html: string }> = [];
+  let now = NOW;
+  const bank = new VishBank({
+    store,
+    groups: () => GROUPS,
+    userGroup: (uid) => repo.getUser(uid)?.groupKey ?? null,
+    isAdmin: (uid) => uid === 1,
+    admins: () => [1],
+    transfers: false,
+    transferMonthLimit: 10,
+    notify: (uid, html) => sent.push({ uid, html }),
+    now: () => now,
+    ...over,
+  });
+  const user = (id: number, group: string) => {
+    repo.touchUser(id, null, "S");
+    repo.updateUser(id, { groupKey: group });
+  };
+  return { db, repo, store, bank, sent, user, setNow: (t: number) => (now = t) };
+}
+
+const find = (q: string) => findGroup(GROUPS, q);
+
+describe("ВИШБанк: правила Положения", () => {
+  it("учебный год и сгорание 31 августа", () => {
+    expect(academicYear(NOW)).toBe(2026);
+    expect(academicYear(Date.UTC(2027, 7, 31, 12))).toBe(2026);
+    expect(academicYear(Date.UTC(2027, 8, 1, 0))).toBe(2027); // 1 сентября 03:00 МСК
+    expect(daysToBurn(Date.UTC(2027, 7, 30, 9))).toBe(1);
+  });
+
+  it("слова и имена", () => {
+    expect([1, 2, 5, 11, 21, 22].map(vishenok)).toEqual(["ВИШенка", "ВИШенки", "ВИШенок", "ВИШенок", "ВИШенка", "ВИШенки"]);
+    expect(shortName("Иванов Иван Иванович")).toBe("Иван И.");
+    expect(cleanFio("  иванов   иван ")).toBe("Иванов Иван");
+    expect(cleanFio("Иванов")).toBeNull();
+  });
+
+  it("заявка — не позже 14 дней после события и не на будущее (п. 3.5)", () => {
+    expect(claimDateProblem("2026-11-25", NOW)).toBeNull();
+    expect(claimDateProblem("2026-11-15", NOW)).toMatch(/14 дней/);
+    expect(claimDateProblem("2026-12-10", NOW)).toMatch(/ещё не прошло/);
+    expect(claimDateProblem("вчера", NOW)).toMatch(/дату/);
+  });
+});
+
+describe("ВИШБанк: подпись Telegram и МАКС", () => {
+  const deps = (known: Record<number, number> = {}) => ({ tgToken: TG, maxToken: MAX, maxUid: (id: number) => known[id] ?? null });
+
+  it("Telegram — по токену Telegram", () => {
+    expect(authVb(deps(), sign(TG, 42), "tg", NOW)).toEqual({ ok: true, uid: 42, platform: "tg" });
+    expect(authVb(deps(), sign(MAX, 42), "tg", NOW)).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("МАКС — по токену МАКС и в uid моста; кто не писал боту — 403", () => {
+    expect(authVb(deps({ 77: MAX_UID_BASE + 5 }), sign(MAX, 77), "max", NOW)).toEqual({ ok: true, uid: MAX_UID_BASE + 5, platform: "max" });
+    expect(authVb(deps(), sign(MAX, 77), "max", NOW)).toMatchObject({ ok: false, status: 403 });
+    expect(authVb(deps({ 77: 1 }), sign(TG, 77), "max", NOW)).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("подпись старше часа не принимается; без токена МАКС — выключено", () => {
+    expect(authVb(deps(), sign(TG, 42, NOW - 2 * 3600_000), "tg", NOW)).toMatchObject({ ok: false, status: 401, error: expect.stringMatching(/устарела/) });
+    expect(authVb({ tgToken: TG, maxUid: () => 1 }, sign(MAX, 1), "max", NOW)).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
+describe("ВИШБанк: путь студента", () => {
+  it("импорт → поиск себя → привязка → подтверждение оргкомитетом", () => {
+    const { bank, user, sent, store } = setup();
+    const r = bank.importRows("ФИО;группа;рейтинг;баланс\nИванов Иван Иванович;12-25;14;10\nПетрова Анна Сергеевна;12-25;22\nБез группы;99-99;3\n", 1, find);
+    expect(r).toEqual({ added: 2, updated: 0, skipped: 0, bad: [4] });
+    // повторный импорт не удваивает
+    expect(bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, find)).toMatchObject({ added: 0, skipped: 1 });
+
+    user(500, "виш-12-25");
+    expect(bank.state({ uid: 500 })).toMatchObject({ me: null, onboarding: { groupTitle: "ВИШ-12-25" } });
+    const found = bank.find({ uid: 500 }, "иван") as { found: Array<{ id: number; name: string }> };
+    expect(found.found).toEqual([{ id: expect.any(Number), name: "Иванов И. И.", taken: false }]);
+    bank.link({ uid: 500 }, found.found[0]!.id);
+    expect(sent.at(-1)).toMatchObject({ uid: 1 }); // оргкомитета нет — пишем админу
+
+    const st = bank.state({ uid: 500 }) as { me: { balance: number; rating: number; linkState: string }; rating: { course: { place: number; gap: number } } };
+    expect(st.me).toMatchObject({ balance: 10, rating: 14, linkState: "pending" });
+    expect(st.rating.course).toMatchObject({ place: 2, gap: 8 });
+    // до подтверждения обмен закрыт
+    const item = store.upsertItem("Блокнот", 4, 2, "notebook");
+    expect(() => bank.order({ uid: 500 }, item.id)).toThrow(/подтвердит/);
+
+    expect(() => bank.staffState({ uid: 500 })).toThrow(/оргкомитета/);
+    bank.confirmLink({ uid: 1 }, found.found[0]!.id, true);
+    expect(sent.at(-1)).toMatchObject({ uid: 500, html: expect.stringMatching(/подтвердил/) });
+  });
+
+  it("заявка → одобрение: +баллы и в рейтинг, и в баланс; дважды не начислить", () => {
+    const { bank, user, store, sent } = setup();
+    user(500, "виш-12-25");
+    bank.linkNew({ uid: 500 }, "сидоров пётр");
+    const m = store.memberByUser(500)!;
+    expect(m.fio).toBe("Сидоров Пётр");
+    store.setStaff(600, 2);
+    const c = bank.claim({ uid: 500 }, { title: "Олимпиада по физике", date: "2026-12-01", category: "study", level: "city" }) as { id: number; points: number };
+    expect(c.points).toBe(3);
+    expect(sent.at(-1)).toMatchObject({ uid: 600 });
+    // оргкомитет 3 курса чужую заявку не видит
+    store.setStaff(700, 3);
+    expect((bank.staffState({ uid: 700 }) as { claims: unknown[] }).claims).toHaveLength(0);
+    expect(() => bank.approveClaim({ uid: 700 }, c.id)).toThrow(/не найдена/);
+    expect((bank.staffState({ uid: 600 }) as { claims: unknown[] }).claims).toHaveLength(1);
+    bank.approveClaim({ uid: 600 }, c.id);
+    expect(() => bank.approveClaim({ uid: 600 }, c.id)).toThrow(/уже решили/);
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 3, rating: 3 });
+    expect(sent.at(-1)).toMatchObject({ uid: 500, html: expect.stringContaining("+3 ВИШенки") });
+  });
+
+  it("обмен: баланс −цена, рейтинг тот же; отмена возвращает; выдача по коду", () => {
+    const { bank, user, store } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, find);
+    user(500, "виш-12-25");
+    const m = store.memberByUser(500) ?? store.allMembers()[0]!;
+    bank.link({ uid: 500 }, m.id);
+    bank.confirmLink({ uid: 1 }, m.id, true);
+    const pen = store.upsertItem("Ручка", 8, 1, "pen");
+    const mug = store.upsertItem("Кружка", 50, 5, "mug");
+    expect(() => bank.order({ uid: 500 }, mug.id)).toThrow(/Не хватает 40 ВИШенок/);
+    const o = bank.order({ uid: 500 }, pen.id) as { order: { id: number; code: string } };
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 2, rating: 14 });
+    expect(store.item(pen.id)!.stock).toBe(0);
+    bank.cancelOrder({ uid: 500 }, o.order.id);
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 10, rating: 14 });
+    expect(store.item(pen.id)!.stock).toBe(1);
+    const o2 = bank.order({ uid: 500 }, pen.id) as { order: { id: number; code: string } };
+    expect(bank.issue({ uid: 1 }, o2.order.code)).toMatchObject({ ok: true, title: "Ручка" });
+    expect(() => bank.cancelOrder({ uid: 500 }, o2.order.id)).toThrow(/уже выдан/);
+  });
+
+  it("31 августа баланс сгорает, а новый год начинается с нуля", () => {
+    const { bank, user, store, setNow } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, find);
+    user(500, "виш-12-25");
+    const m = store.allMembers()[0]!;
+    bank.link({ uid: 500 }, m.id);
+    setNow(Date.UTC(2027, 8, 2, 9));
+    expect((bank.state({ uid: 500 }) as { me: { balance: number; rating: number } }).me).toMatchObject({ balance: 0, rating: 0 });
+  });
+
+  it("штраф не уводит рейтинг ниже нуля", () => {
+    const { bank, store } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;3;1", 1, find);
+    const m = store.allMembers()[0]!;
+    expect(bank.award({ uid: 1 }, { member: m.id, points: -5, title: "Нарушение п. 3.11" })).toMatchObject({ points: -3 });
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 0, rating: 0 });
+  });
+});
+
+describe("ВИШБанк: переводы", () => {
+  function two(transfers: boolean) {
+    const s = setup({ transfers });
+    s.bank.importRows("Иванов Иван Иванович;12-25;14;12\nПетрова Анна Сергеевна;14-25;5;5", 1, find);
+    const [a, b] = s.store.allMembers();
+    s.user(500, "виш-12-25");
+    s.user(501, "виш-14-25");
+    for (const [uid, m] of [[500, a!], [501, b!]] as const) {
+      s.bank.link({ uid }, m.id);
+      s.bank.confirmLink({ uid: 1 }, m.id, true);
+    }
+    return { ...s, a: a!, b: b! };
+  }
+
+  it("выключены по умолчанию (Положение их не предусматривает)", () => {
+    const { bank, b } = two(false);
+    expect(() => bank.transfer({ uid: 500 }, { to: b.id, amount: 2 })).toThrow(/выключены/);
+  });
+
+  it("рейтинг не меняется, лимит 10 в месяц, получателю приходит весть", () => {
+    const { bank, store, a, b, sent } = two(true);
+    const found = bank.recipients({ uid: 500 }, "петр") as { found: Array<{ id: number }> };
+    expect(found.found.map((x) => x.id)).toEqual([b.id]);
+    expect(bank.recipients({ uid: 500 }, b.cardNo)).toMatchObject({ found: [{ id: b.id }] });
+    bank.transfer({ uid: 500 }, { to: b.id, amount: 8, message: "Спасибо за конспект" });
+    expect(store.totals(a.id, 2026)).toEqual({ balance: 4, rating: 14 });
+    expect(store.totals(b.id, 2026)).toEqual({ balance: 13, rating: 5 });
+    expect(sent.at(-1)).toMatchObject({ uid: 501, html: expect.stringContaining("Спасибо за конспект") });
+    expect(() => bank.transfer({ uid: 500 }, { to: b.id, amount: 3 })).toThrow(/ещё 2/);
+    expect(() => bank.transfer({ uid: 500 }, { to: a.id, amount: 1 })).toThrow(/не найден/);
+  });
+});
+
+describe("ВИШБанк: кнопка в МАКС", () => {
+  it("web_app ВИШБанка → open_app бота МАКС; форма записи (/tma) в МАКС не попадает", () => {
+    const kb = new InlineKeyboard().webApp("🍒 ВИШБанк", "https://bot.example.ru/vb").row().webApp("🎥 Записывать", "https://bot.example.ru/tma");
+    expect(markupToButtons(kb, "vish_bot")).toEqual([[{ type: "open_app", text: "🍒 ВИШБанк", web_app: "vish_bot" }]]);
+    expect(markupToButtons(kb)).toBeNull();
+  });
+});
+
+describe("ВИШБанк: HTTP", () => {
+  let server: Server | null = null;
+  afterEach(() => {
+    server?.close();
+    server = null;
+  });
+
+  it("страница, картинки и API с подписью Telegram", async () => {
+    const { bank, repo, user } = setup({ now: undefined });
+    user(42, "виш-12-25");
+    const service = { groups: () => GROUPS } as unknown as ScheduleService;
+    server = createHttpServer({ repo, service, port: 0, host: "127.0.0.1", botToken: TG, vishbank: bank });
+    await new Promise<void>((resolve) => server!.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const page = await fetch(`${base}/vb`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("ВИШБанк");
+    expect((await fetch(`${base}/vb/img/pen.jpg`)).headers.get("content-type")).toBe("image/jpeg");
+    expect((await fetch(`${base}/vb/img/..%2Fsecret.jpg`)).status).toBe(404);
+    const call = (body: Record<string, unknown>) => fetch(`${base}/vb/api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect((await call({ initData: "hash=" + "0".repeat(64), op: "state" })).status).toBe(401);
+    const ok = await call({ initData: sign(TG, 42, Date.now()), platform: "tg", op: "state" });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ me: null, onboarding: { groupTitle: "ВИШ-12-25" } });
+  });
+
+  it("закрытый ВИШБанк пускает только оргкомитет и админов", () => {
+    const { bank } = setup({ isOpen: () => false });
+    const auth = { tgToken: TG, maxUid: () => null };
+    expect(vbApi(bank, auth, { initData: sign(TG, 42), op: "state" }, NOW).status).toBe(403);
+    expect(vbApi(bank, auth, { initData: sign(TG, 1), op: "state" }, NOW).status).toBe(200);
+  });
+
+  it("страница собрана в assets", () => {
+    const page = vbAsset("index.html")!.body.toString("utf8");
+    expect(page).toContain("/vb/api");
+    expect(page).toContain("st.max.ru/js/max-web-app.js");
+    expect(page).toContain("telegram.org/js/telegram-web-app.js");
+    expect(vbAsset("../config.ts")).toBeNull();
+  });
+});
