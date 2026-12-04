@@ -45,6 +45,7 @@ export interface Claim {
   points: number;
   state: ClaimState;
   reason: string | null;
+  decidedAt: string | null;
   createdAt: string;
 }
 
@@ -65,6 +66,8 @@ export interface Order {
   code: string;
   state: OrderState;
   createdAt: string;
+  closedAt: string | null;
+  closedBy: number | null;
 }
 
 interface MemberRow {
@@ -102,9 +105,10 @@ interface ClaimRow {
   points: number;
   state: string;
   reason: string | null;
+  decided_at?: string | null;
   created_at: string;
 }
-const toClaim = (r: ClaimRow): Claim => ({ id: r.id, memberId: r.member_id, title: r.title, eventDate: r.event_date, category: r.category, level: r.level, points: r.points, state: r.state as ClaimState, reason: r.reason, createdAt: r.created_at });
+const toClaim = (r: ClaimRow): Claim => ({ id: r.id, memberId: r.member_id, title: r.title, eventDate: r.event_date, category: r.category, level: r.level, points: r.points, state: r.state as ClaimState, reason: r.reason, decidedAt: r.decided_at ?? null, createdAt: r.created_at });
 
 interface ItemRow {
   id: number;
@@ -124,8 +128,10 @@ interface OrderRow {
   code: string;
   state: string;
   created_at: string;
+  closed_at?: string | null;
+  closed_by?: number | null;
 }
-const toOrder = (r: OrderRow): Order => ({ id: r.id, memberId: r.member_id, itemId: r.item_id, price: r.price, code: r.code, state: r.state as OrderState, createdAt: r.created_at });
+const toOrder = (r: OrderRow): Order => ({ id: r.id, memberId: r.member_id, itemId: r.item_id, price: r.price, code: r.code, state: r.state as OrderState, createdAt: r.created_at, closedAt: r.closed_at ?? null, closedBy: r.closed_by ?? null });
 
 export interface NewOp {
   memberId: number;
@@ -165,6 +171,16 @@ export class VbStore {
 
   membersOfGroup(groupKey: string): Member[] {
     return (this.db.prepare("SELECT * FROM vb_members WHERE group_key = ? ORDER BY fio").all(groupKey) as MemberRow[]).map(toMember);
+  }
+
+  /** Когда человек последний раз открывал уведомления (решение 165). */
+  seenAt(memberId: number): string | null {
+    const r = this.db.prepare("SELECT seen_at FROM vb_members WHERE id = ?").get(memberId) as { seen_at: string | null } | undefined;
+    return r?.seen_at ?? null;
+  }
+
+  setSeen(memberId: number, at: string): void {
+    this.db.prepare("UPDATE vb_members SET seen_at = ? WHERE id = ?").run(at, memberId);
   }
 
   allMembers(): Member[] {

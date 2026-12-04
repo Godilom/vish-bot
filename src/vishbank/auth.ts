@@ -19,9 +19,15 @@ export interface VbAuthDeps {
   maxToken?: string;
   /** uid моста по id МАКС; null — человек ещё не писал боту в МАКС. */
   maxUid: (maxId: number) => number | null;
+  /**
+   * ФИО из общей базы людей (KNOWN_DB «ФИО;телеграм;макс», решение 165):
+   * в Telegram — по нику, в МАКС — по id или нику из третьей колонки.
+   * Нашёлся — счёт привязывается сам, без поиска себя и подтверждения.
+   */
+  whoIs?: (platform: VbPlatform, user: { id: number; username?: string | null }) => string | null;
 }
 
-export type VbAuth = { ok: true; uid: number; platform: VbPlatform } | { ok: false; status: number; error: string };
+export type VbAuth = { ok: true; uid: number; platform: VbPlatform; fio: string | null } | { ok: false; status: number; error: string };
 
 export function authVb(deps: VbAuthDeps, initData: string, platform: string, now = Date.now()): VbAuth {
   const p: VbPlatform = platform === "max" ? "max" : "tg";
@@ -29,8 +35,9 @@ export function authVb(deps: VbAuthDeps, initData: string, platform: string, now
   if (!token) return { ok: false, status: 404, error: p === "max" ? "ВИШБанк в МАКС не включён" : "ВИШБанк не включён" };
   const check = verifyInitData(initData, token, now, VB_AUTH_MAX_AGE_SEC);
   if (!check.ok || !check.user) return { ok: false, status: 401, error: check.reason === "stale" ? "Сессия устарела — закрой и открой ВИШБанк заново." : "Открой ВИШБанк из бота." };
-  if (p === "tg") return { ok: true, uid: check.user.id, platform: p };
+  const fio = deps.whoIs?.(p, { id: check.user.id, username: check.user.username ?? null }) ?? null;
+  if (p === "tg") return { ok: true, uid: check.user.id, platform: p, fio };
   const uid = deps.maxUid(check.user.id);
   if (uid == null) return { ok: false, status: 403, error: "Сначала напиши боту в МАКС /start, потом открой ВИШБанк." };
-  return { ok: true, uid, platform: p };
+  return { ok: true, uid, platform: p, fio };
 }

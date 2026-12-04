@@ -46,11 +46,15 @@ export interface VbDeps {
   admins?: () => number[];
   /** Сообщение человеку от бота (HTML) с кнопкой «Открыть ВИШБанк». */
   notify?: (userId: number, html: string) => void;
+  /** Группа по ФИО из списка студентов (POISK_DB), если в боте человек группу не выбрал. */
+  groupOfFio?: (fio: string) => string | null;
   now?: () => number;
 }
 
 export interface Viewer {
   uid: number;
+  /** ФИО из общей базы людей (KNOWN_DB), если человек там есть. */
+  fio?: string | null;
 }
 
 type Json = Record<string, unknown>;
@@ -122,7 +126,12 @@ export class VishBank {
 
   /** Всё для экранов студента одним ответом. */
   state(v: Viewer): Json {
-    const m = this.d.store.memberByUser(v.uid);
+    let m = this.d.store.memberByUser(v.uid) ?? this.autoLink(v);
+    // Нашёл себя сам и ждёт оргкомитет, а в базе людей то же ФИО — подтверждать нечего.
+    if (m && m.linkState === "pending" && v.fio && normName(v.fio) === normName(m.fio)) {
+      this.d.store.setLink(m.id, v.uid, "confirmed");
+      m = this.d.store.member(m.id);
+    }
     const common = {
       levels: LEVELS,
       categories: CATEGORIES,
@@ -168,6 +177,8 @@ export class VishBank {
       if (o.kind === "refund") spent -= o.balance;
     }
     const monthStart = this.monthStartIso();
+    const notices = this.notices(v, ops, this.d.store.claimsOf(m.id), orders, items);
+    const seenAt = this.d.store.seenAt(m.id) ?? "";
     return {
       ...common,
       me: {
@@ -183,12 +194,54 @@ export class VishBank {
       },
       rating: { course: board((x) => this.courseOf(x) === course), all: board(() => true) },
       // Ждущие заявки — сверху, дальше всё по времени.
-      history: [...claims.map((c) => claimView(c)), ...ops.map((o) => opView(o))].sort((a, b) => Number(b.state === "pending") - Number(a.state === "pending") || String(b.at).localeCompare(String(a.at))),
+      history: [...claims.map((c) => claimView(c)), ...ops.map((o) => ({ ...opView(o), ...this.orderOf(o, items) }))].sort((a, b) => Number(b.state === "pending") - Number(a.state === "pending") || String(b.at).localeCompare(String(a.at))),
       breakdown,
       spent,
       orders: orders.map((o) => ({ id: o.id, title: items.get(o.itemId)?.title ?? "Мерч", price: o.price, code: o.state === "booked" ? o.code : null, state: o.state, at: o.createdAt })),
       transferLeft: Math.max(0, this.d.transferMonthLimit - this.d.store.transferredSince(m.id, monthStart)),
+      notices,
+      unseen: notices.filter((n) => String(n.at) > seenAt).length,
     };
+  }
+
+  /**
+   * Колокольчик: что случилось с картой не по твоему нажатию — начислили,
+   * оштрафовали, перевели, отклонили заявку, выдали или сняли бронь.
+   * Свои действия (заявка, обмен) сюда не попадают: их видно в истории.
+   */
+  private notices(v: Viewer, ops: Op[], claims: Claim[], orders: Order[], items: Map<number, Item>): Json[] {
+    const out: Json[] = [];
+    for (const o of ops) {
+      if (o.kind === "earn" && o.actorId !== v.uid) out.push({ at: o.createdAt, kind: "earn", category: o.category, title: `+${o.rating} ${vishenok(o.rating)}`, text: o.title ?? "Начисление" });
+      else if (o.kind === "import") out.push({ at: o.createdAt, kind: "earn", category: null, title: `+${o.rating} ${vishenok(o.rating)}`, text: "Перенесено из таблицы премии" });
+      else if (o.kind === "penalty") out.push({ at: o.createdAt, kind: "penalty", category: null, title: `Штраф ${o.rating}`, text: o.title ?? "" });
+      else if (o.kind === "transfer_in") out.push({ at: o.createdAt, kind: "transfer", category: null, title: `+${o.balance} от ${o.title ?? "вишевца"}`, text: o.category ?? "перевод" });
+    }
+    for (const c of claims) if (c.state === "rejected" && c.decidedAt) out.push({ at: c.decidedAt, kind: "rejected", category: c.category, title: "Заявка не одобрена", text: `${c.title}${c.reason ? ` — ${c.reason}` : ""}` });
+    for (const o of orders) {
+      if (!o.closedAt) continue;
+      const title = items.get(o.itemId)?.title ?? "Мерч";
+      if (o.state === "issued") out.push({ at: o.closedAt, kind: "issued", category: null, title: "Выдано", text: title });
+      else if (o.state === "cancelled" && o.closedBy !== v.uid) out.push({ at: o.closedAt, kind: "cancelled", category: null, title: `Бронь снята, +${o.price} вернулись`, text: title });
+    }
+    return out.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 30);
+  }
+
+  /** Колокольчик открыт: всё, что было до этого, прочитано. */
+  seen(v: Viewer): Json {
+    const m = this.mine(v, false);
+    const newest = String((this.state(v).notices as Json[] | undefined)?.[0]?.at ?? "");
+    const now = new Date(this.now()).toISOString();
+    this.d.store.setSeen(m.id, newest > now ? newest : now);
+    return { ok: true };
+  }
+
+  /** Для обмена в истории: фото мерча и выдан ли он. */
+  private orderOf(o: Op, items: Map<number, Item>): Json {
+    if (o.kind !== "spend" || !o.ref?.startsWith("order:")) return {};
+    const ord = this.d.store.order(Number(o.ref.slice(6)));
+    if (!ord) return {};
+    return { photo: items.get(ord.itemId)?.photo ?? null, orderState: ord.state };
   }
 
   /** Начало текущего месяца по Москве в ISO UTC. */
@@ -198,6 +251,36 @@ export class VishBank {
   }
 
   // ---------- первый вход ----------
+
+  /**
+   * Счёт сам, без поиска и подтверждения (решение 165): ФИО берём из общей
+   * базы «ФИО = телеграм = макс», которая лежит только на сервере. Строка из
+   * таблицы премии с тем же ФИО — её; нет — новый счёт с нулём. Группа — из
+   * настроек бота, иначе из списка студентов; строку с тем же ФИО в другой
+   * группе берём, только если она одна. Чужую строку не забираем.
+   */
+  private autoLink(v: Viewer): Member | null {
+    const fio = v.fio ? cleanFio(v.fio) : null;
+    if (!fio) return null;
+    const key = normName(fio);
+    const g = this.d.userGroup(v.uid) ?? this.d.groupOfFio?.(fio) ?? null;
+    // Своя группа — первой; иначе единственный тёзка в любой группе (таблицу могли
+    // перенести со старой группой). Двое с тем же ФИО — не угадываем.
+    let m: Member | null = g ? this.d.store.findMember(fio, g) : null;
+    if (!m) {
+      const same = this.d.store.allMembers().filter((x) => normName(x.fio) === key);
+      if (same.length === 1) m = same[0]!;
+      else if (same.length > 1) return null;
+    }
+    if (m && m.userId !== null && m.userId !== v.uid) return null;
+    if (!m) {
+      if (!g || !this.group(g)) return null;
+      m = this.d.store.addMember(fio, g);
+    }
+    this.d.store.setLink(m.id, v.uid, "confirmed");
+    logger.info({ member: m.id }, "вишбанк: счёт привязан по базе людей");
+    return this.d.store.member(m.id);
+  }
 
   /** Поиск себя в списке премии своей группы по началу фамилии. */
   find(v: Viewer, surname: string): Json {
@@ -563,7 +646,7 @@ export class VishBank {
 }
 
 function opView(o: Op): Json {
-  const base = { at: o.createdAt, balance: o.balance, rating: o.rating, kind: o.kind };
+  const base = { at: o.createdAt, balance: o.balance, rating: o.rating, kind: o.kind, category: o.category };
   switch (o.kind) {
     case "earn":
       return { ...base, title: o.title ?? OP_TITLES.earn, sub: categoryOf(o.category ?? "")?.title ?? "начисление", type: "earn" };
@@ -585,6 +668,7 @@ function opView(o: Op): Json {
 function claimView(c: Claim): Json {
   return {
     at: c.createdAt,
+    category: c.category,
     balance: c.points,
     rating: c.points,
     kind: "claim",

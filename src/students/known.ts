@@ -54,11 +54,24 @@ export function normalizeHandle(raw: string | null | undefined): string | null {
   return m ? m[1]!.toLowerCase() : null;
 }
 
+/**
+ * МАКС в третьей колонке (решение 165): числовой id пользователя МАКС или его
+ * ник (max.ru/ник). Ник в МАКС бывает не у всех, id есть всегда.
+ */
+export function normalizeMax(raw: string | null | undefined): string | null {
+  const v = String(raw ?? "").trim();
+  if (!v) return null;
+  if (/^\d{3,20}$/.test(v)) return `id:${v}`;
+  const m = /^(?:https?:\/\/)?(?:max\.ru\/(?:u\/)?)?@?([A-Za-z0-9_.-]{3,64})\/?$/.exec(v);
+  return m ? m[1]!.toLowerCase() : null;
+}
+
 /** Как часто заглядывать, не подменили ли файл на сервере. */
 const CHECK_EVERY_MS = 5000;
 
 export class KnownPeople {
   private byHandle = new Map<string, KnownPerson>();
+  private byMaxKey = new Map<string, KnownPerson>();
   private mtimeMs = -1;
   private size = -1;
   private checkedAt = 0;
@@ -82,6 +95,7 @@ export class KnownPeople {
       // админ, когда его удалял.
       if (this.byHandle.size) logger.warn({ file: this.file }, "known people file disappeared: узнавание выключено");
       this.byHandle = new Map();
+      this.byMaxKey = new Map();
       this.error = "файла нет";
       this.mtimeMs = -1;
       this.size = -1;
@@ -91,6 +105,7 @@ export class KnownPeople {
   private reload(): void {
     if (!existsSync(this.file)) {
       this.byHandle = new Map();
+      this.byMaxKey = new Map();
       this.error = "файла нет";
       return;
     }
@@ -99,19 +114,32 @@ export class KnownPeople {
     this.size = st.size;
     try {
       const map = new Map<string, KnownPerson>();
+      const maxMap = new Map<string, KnownPerson>();
       const dupes = new Set<string>();
+      const maxDupes = new Set<string>();
       for (const line of decodeText(readFileSync(this.file)).split(/\r?\n/)) {
-        const [rawName, rawHandle] = line.split(/[;,\t]/);
+        // «ФИО;телеграм-ник;макс» — третья колонка (МАКС) необязательна, ника может не быть.
+        const [rawName, rawHandle, rawMax] = line.split(/[;,\t]/);
         const name = (rawName ?? "").trim();
         const handle = normalizeHandle(rawHandle);
-        if (!name || !handle || !/\s/.test(name)) continue;
+        const maxKey = normalizeMax(rawMax);
+        if (!name || (!handle && !maxKey) || !/\s/.test(name)) continue;
+        const person = { name, firstName: firstNameOf(name), words: nameWords(name) };
         // Один ник у двоих — узнавать по нему нельзя: выкидываем обоих, иначе
         // бот поздоровается чужим именем.
-        if (map.has(handle)) dupes.add(handle);
-        map.set(handle, { name, firstName: firstNameOf(name), words: nameWords(name) });
+        if (handle) {
+          if (map.has(handle)) dupes.add(handle);
+          map.set(handle, person);
+        }
+        if (maxKey) {
+          if (maxMap.has(maxKey)) maxDupes.add(maxKey);
+          maxMap.set(maxKey, person);
+        }
       }
       for (const h of dupes) map.delete(h);
+      for (const h of maxDupes) maxMap.delete(h);
       this.byHandle = map;
+      this.byMaxKey = maxMap;
       this.error = null;
       logger.info({ count: map.size, file: this.file }, "known people loaded");
     } catch (err) {
@@ -120,6 +148,7 @@ export class KnownPeople {
       this.mtimeMs = -1;
       this.size = -1;
       this.byHandle = new Map();
+      this.byMaxKey = new Map();
       this.error = String(err).slice(0, 200);
       logger.warn({ err: String(err), file: this.file }, "known people load failed");
     }
@@ -130,6 +159,15 @@ export class KnownPeople {
     this.reloadIfChanged();
     const handle = normalizeHandle(username);
     return handle ? (this.byHandle.get(handle) ?? null) : null;
+  }
+
+  /** Кто это в МАКС: по id пользователя МАКС или по нику из третьей колонки. */
+  byMax(maxId: number | null | undefined, username?: string | null): KnownPerson | null {
+    this.reloadIfChanged();
+    const byId = maxId != null ? this.byMaxKey.get(`id:${maxId}`) : undefined;
+    if (byId) return byId;
+    const nick = normalizeMax(username);
+    return nick && !nick.startsWith("id:") ? (this.byMaxKey.get(nick) ?? null) : null;
   }
 
   /**

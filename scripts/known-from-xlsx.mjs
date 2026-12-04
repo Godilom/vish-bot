@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Собирает файл «кого бот узнаёт в лицо»: ФИО + телеграм-ник из выгрузки
- * старост. Нужен только для приветствия по имени на /start.
+ * Собирает файл «кого бот узнаёт в лицо»: ФИО + телеграм-ник + МАКС из
+ * выгрузки старост. Нужен для приветствия по имени на /start и для входа в
+ * ВИШБанк без поиска себя (решение 165).
  *
  *   node scripts/known-from-xlsx.mjs data/known.csv data/students.csv реестр-телеграм.xlsx
  *
@@ -19,6 +20,17 @@ import { norm, sharedStrings, sheetPaths, sheetRows, titleCase, unzip } from "./
 
 const NAME_RE = /^[А-ЯЁ][А-Яа-яЁё-]*[А-Яа-яЁё](\s+[А-ЯЁ][А-Яа-яЁё-]*[А-Яа-яЁё]?){1,3}$/u;
 const TG_HEADERS = ["telegram", "телеграм", "телеграмм", "тг", "tg", "ник", "username"];
+// Третья колонка (решение 165): МАКС — числовой id или ник/ссылка max.ru/….
+const MAX_HEADERS = ["max", "макс", "max id", "id max", "id макс", "макс id", "мессенджер макс"];
+
+/** «https://max.ru/ivanov», «ivanov», «123456789» → как в known.csv. Мусор → null. */
+export function maxHandle(raw) {
+  const v = String(raw ?? "").trim();
+  if (!v) return null;
+  if (/^\d{3,20}$/.test(v)) return v;
+  const m = /^(?:https?:\/\/)?(?:max\.ru\/(?:u\/)?)?@?([A-Za-z0-9_.-]{3,64})\/?$/.exec(v);
+  return m ? m[1].toLowerCase() : null;
+}
 
 /** «https://t.me/@wakkki», «@wakkki», «wakkki» → «wakkki». Мусор → null. */
 export function telegramHandle(raw) {
@@ -32,13 +44,15 @@ export function telegramHandle(raw) {
 function headerColumns(row) {
   let name = null;
   let tg = null;
+  let max = null;
   for (const [col, value] of Object.entries(row)) {
     const v = norm(value).replace(/:$/, "");
     if (!tg && TG_HEADERS.includes(v)) tg = col;
+    if (!max && MAX_HEADERS.includes(v)) max = col;
     // Заголовком колонки с людьми обычно стоит название группы («ВИШ-12-23»).
     if (!name && (v === "фио" || v.startsWith("фамилия") || v === "студент" || /^(оз)?виш/.test(v))) name = col;
   }
-  return name && tg ? { name, tg } : null;
+  return name && (tg || max) ? { name, tg, max } : null;
 }
 
 function registry(file) {
@@ -82,30 +96,44 @@ function main() {
           outside++;
           continue;
         }
-        const cell = row[cols.tg] ?? "";
-        if (!cell) {
+        const cell = cols.tg ? (row[cols.tg] ?? "") : "";
+        const maxCell = cols.max ? (row[cols.max] ?? "") : "";
+        if (!cell && !maxCell) {
           noHandle++;
           continue;
         }
-        const handle = telegramHandle(cell);
-        if (!handle) {
+        const handle = cell ? telegramHandle(cell) : null;
+        const max = maxCell ? maxHandle(maxCell) : null;
+        if (!handle && !max) {
           broken++;
           continue;
         }
+        const prev = people.get(key);
         if (!people.has(key)) taken++;
-        people.set(key, { name, handle });
+        // Ник ТГ и МАКС могут лежать в разных книгах — склеиваем по ФИО.
+        people.set(key, { name, handle: handle ?? prev?.handle ?? null, max: max ?? prev?.max ?? null });
       }
       if (cols) console.log(`  ${file} → «${sheet.name}»: ${taken} записей`);
     }
   }
   // Один ник — один человек: если ник встретился дважды, узнавать по нему
   // некого, и обе записи выбрасываются, чтобы бот не назвал чужим именем.
-  const byHandle = new Map();
-  for (const p of people.values()) byHandle.set(p.handle, (byHandle.get(p.handle) ?? 0) + 1);
-  const list = [...people.values()].filter((p) => byHandle.get(p.handle) === 1).sort((a, b) => a.name.localeCompare(b.name, "ru"));
-  const dropped = people.size - list.length;
-  writeFileSync(out, ["ФИО;Телеграм", ...list.map((p) => `${p.name};${p.handle}`)].join("\n") + "\n", "utf8");
-  console.log(`\n${list.length} человек с ником. Пропущено: нет в реестре поиска — ${outside}, без ника — ${noHandle}, ник не разобрался — ${broken}, ник на двоих — ${dropped}.`);
+  const count = (field) => {
+    const m = new Map();
+    for (const p of people.values()) if (p[field]) m.set(p[field], (m.get(p[field]) ?? 0) + 1);
+    return m;
+  };
+  const byHandle = count("handle");
+  const byMax = count("max");
+  let dropped = 0;
+  for (const p of people.values()) {
+    if (p.handle && byHandle.get(p.handle) !== 1) (p.handle = null), dropped++;
+    if (p.max && byMax.get(p.max) !== 1) (p.max = null), dropped++;
+  }
+  const list = [...people.values()].filter((p) => p.handle || p.max).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  const withMax = list.filter((p) => p.max).length;
+  writeFileSync(out, ["ФИО;Телеграм;МАКС", ...list.map((p) => `${p.name};${p.handle ?? ""};${p.max ?? ""}`)].join("\n") + "\n", "utf8");
+  console.log(`\n${list.length} человек (с МАКС — ${withMax}). Пропущено: нет в реестре поиска — ${outside}, без ника — ${noHandle}, ник не разобрался — ${broken}, ник на двоих — ${dropped}.`);
   console.log(`Готово: ${out}. В git не кладём — файл едет на сервер (KNOWN_DB).`);
 }
 
