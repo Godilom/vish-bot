@@ -19,6 +19,7 @@ export function homePage(email?: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Расписание от ВИШботика</title>
+<script>/* МАКС открывает мини-приложение по адресу из кабинета партнёра: если там только домен — ВИШБанк (решение 164). */if(/(^|[#&])WebAppData=/.test(location.hash))location.replace("/vb"+location.hash)</script>
 <style>
   body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:680px;margin:0 auto;padding:32px 16px;line-height:1.55;color:#1d1d1f;background:#fff}
   h1{font-size:1.6em;margin:0 0 .4em}

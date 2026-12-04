@@ -25,7 +25,12 @@ export interface InitDataResult {
 
 const MAX_AGE_SEC = 30 * 60;
 
-export function verifyInitData(initData: string, botToken: string, now = Date.now()): InitDataResult {
+/**
+ * МАКС подписывает данные мини-приложения так же (HMAC-SHA256 от «WebAppData»
+ * и токена бота, https://dev.max.ru/docs/webapps/validation) — та же функция
+ * проверяет их токеном бота МАКС. maxAgeSec — сколько подпись считается свежей.
+ */
+export function verifyInitData(initData: string, botToken: string, now = Date.now(), maxAgeSec = MAX_AGE_SEC): InitDataResult {
   const params = new URLSearchParams(initData);
   const hash = params.get("hash");
   if (!hash || !/^[0-9a-f]{64}$/i.test(hash)) return { ok: false, reason: "malformed" };
@@ -38,7 +43,7 @@ export function verifyInitData(initData: string, botToken: string, now = Date.no
   const got = hash.toLowerCase();
   if (!timingSafeEqual(Buffer.from(got, "hex"), Buffer.from(expected, "hex"))) return { ok: false, reason: "bad_hash" };
   const authDate = Number(params.get("auth_date"));
-  if (!Number.isFinite(authDate) || now / 1000 - authDate > MAX_AGE_SEC) return { ok: false, reason: "stale" };
+  if (!Number.isFinite(authDate) || now / 1000 - authDate > maxAgeSec) return { ok: false, reason: "stale" };
   let user: InitDataUser;
   try {
     const parsed = JSON.parse(params.get("user") ?? "") as Partial<InitDataUser>;

@@ -63,13 +63,23 @@ export function toMaxHtml(html: string): string {
     .replace(/<blockquote expandable>/g, "<blockquote>");
 }
 
-/** Кнопка Telegram под сообщением → кнопка МАКС; null — у МАКС такой нет (inline-режим, мини-приложение Telegram). */
-function inlineButton(b: Record<string, unknown>): MaxButton | null {
+/** Адрес ВИШБанка: только его кнопка становится мини-приложением МАКС — у бота МАКС одно мини-приложение. */
+const VB_APP_URL = /^https:\/\/[^/]+\/vb\/?(?:[?#].*)?$/;
+
+/**
+ * Кнопка Telegram под сообщением → кнопка МАКС; null — у МАКС такой нет
+ * (inline-режим, мини-приложение Telegram). Кнопка web_app ВИШБанка → open_app
+ * (https://dev.max.ru/docs-api/methods/POST/messages): МАКС открывает адрес из
+ * кабинета партнёра, поэтому нужен только ник бота МАКС (appBot).
+ */
+function inlineButton(b: Record<string, unknown>, appBot?: string | null): MaxButton | null {
   const text = String(b.text ?? "");
   if (typeof b.callback_data === "string") return { type: "callback", text, payload: b.callback_data };
   if (typeof b.url === "string") return { type: "link", text, url: b.url };
   const copy = b.copy_text as { text?: string } | undefined;
   if (copy?.text) return { type: "clipboard", text, payload: copy.text };
+  const app = b.web_app as { url?: string } | undefined;
+  if (appBot && app?.url && VB_APP_URL.test(app.url)) return { type: "open_app", text, web_app: appBot };
   return null;
 }
 
@@ -79,11 +89,11 @@ function inlineButton(b: Record<string, unknown>): MaxButton | null {
  * подписью кнопки, как от нижнего меню в Telegram, — но без сообщения в чате
  * (см. screen.ts).
  */
-export function markupToButtons(markup: unknown): MaxButton[][] | null {
+export function markupToButtons(markup: unknown, appBot?: string | null): MaxButton[][] | null {
   if (!markup || typeof markup !== "object") return null;
   const m = markup as { inline_keyboard?: unknown[][]; keyboard?: unknown[][] };
   if (Array.isArray(m.inline_keyboard)) {
-    const rows = m.inline_keyboard.map((row) => row.map((b) => inlineButton(b as Record<string, unknown>)).filter((b): b is MaxButton => !!b)).filter((row) => row.length);
+    const rows = m.inline_keyboard.map((row) => row.map((b) => inlineButton(b as Record<string, unknown>, appBot)).filter((b): b is MaxButton => !!b)).filter((row) => row.length);
     return rows.length ? rows : null;
   }
   if (Array.isArray(m.keyboard)) {

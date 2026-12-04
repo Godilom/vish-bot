@@ -11,6 +11,7 @@ import { calFeedHandlers } from "./handlers/calFeeds.js";
 import { ppaHandlers } from "./handlers/ppa.js";
 import { sessionHandlers } from "./handlers/session.js";
 import { starostaHandlers } from "./handlers/starosta.js";
+import { vishbankHandlers } from "./handlers/vishbank.js";
 import { hubHandlers } from "./handlers/hub.js";
 import { slidesHandlers } from "./handlers/slides.js";
 import { askHandlers } from "./handlers/ask.js";
@@ -169,6 +170,8 @@ export function createBot(deps: Deps): Bot<BotContext> {
   // 🎅 Тайный Санта (сезонный): /santa, кнопка в меню, ФИО и пожелания текстом — до misc, где любой текст — поиск.
   bot.use(santaHandlers);
   bot.use(sourceHandlers);
+  // ВИШБанк: команды админа и файл /vb_import — до hub, где документ может быть обращением.
+  bot.use(vishbankHandlers);
   // «🔍 Найти», «🗂 Ещё», «🙋 Поддержка»: до misc — обращение в Министерство
   // Жалоб может быть фото или документом, не только текстом.
   bot.use(hubHandlers);
@@ -261,6 +264,7 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
     { command: "news_scan", description: "Сканировать новости сейчас" },
     { command: "poll", description: "Опросить портал сейчас" },
     { command: "health", description: "Состояние бота" },
+    { command: "vb", description: "ВИШБанк: счета, оргкомитет, мерч" },
     { command: "ailimit", description: "Лимиты вопросов к ИИ" },
     { command: "unblock", description: "Министерство Жалоб: снять блок (/unblock 9)" },
     { command: "slides", description: "Слайды записанных вебинаров" },

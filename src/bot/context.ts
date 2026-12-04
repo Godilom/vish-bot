@@ -14,6 +14,7 @@ import type { ChatService } from "../chat/service.js";
 import type { PersonalReplies } from "../chat/personal.js";
 import type { PublicUrl } from "../http/publicUrl.js";
 import type { MaxBridge } from "../max/bridge.js";
+import type { VishBank } from "../vishbank/service.js";
 import type { CalendarPush } from "../calendar/push.js";
 
 /** Short-lived per-user conversational state (single process, in memory). */
@@ -98,6 +99,8 @@ export interface Deps {
   mainApi?: Api | null;
   /** Мост в мессенджер МАКС (MAX_BOT_TOKEN); null — бот только в Telegram. */
   max?: MaxBridge | null;
+  /** ВИШБанк (решение 164); null — выключен (нет HTTP-сервера). */
+  vishbank?: VishBank | null;
 }
 
 export interface BotContextFlavor {

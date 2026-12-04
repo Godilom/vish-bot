@@ -688,4 +688,76 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (teacher_id, period)
   );
   `,
+  // ВИШБанк (решение 164): кошелёк премии «ВИШенка» — мини-приложение в
+  // Telegram и МАКС. Счёт — строка списка премии (ФИО и группа; реестр только
+  // в базе на сервере), к нему привязывается аккаунт бота. Учёт — журнал
+  // операций vb_ops: запись не меняется и не удаляется, ошибка исправляется
+  // встречной записью. Рейтинг и баланс — суммы за учебный год (year), поэтому
+  // 31 августа баланс «обнуляется» сам, без ночной задачи (п. 3.9 Положения).
+  `
+  CREATE TABLE vb_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fio TEXT NOT NULL,
+    group_key TEXT NOT NULL,
+    card_no TEXT NOT NULL UNIQUE,
+    user_id INTEGER UNIQUE,
+    link_state TEXT NOT NULL DEFAULT 'none',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX vb_members_group ON vb_members (group_key);
+  CREATE TABLE vb_ops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL,
+    year INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    balance INTEGER NOT NULL,
+    rating INTEGER NOT NULL,
+    category TEXT,
+    title TEXT,
+    ref TEXT,
+    actor_id INTEGER,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX vb_ops_member ON vb_ops (member_id, year);
+  CREATE TABLE vb_claims (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    category TEXT NOT NULL,
+    level TEXT NOT NULL,
+    points INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending',
+    reason TEXT,
+    decided_by INTEGER,
+    decided_at TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX vb_claims_state ON vb_claims (state);
+  CREATE TABLE vb_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    price INTEGER NOT NULL,
+    stock INTEGER NOT NULL,
+    photo TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE vb_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL,
+    item_id INTEGER NOT NULL,
+    price INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'booked',
+    created_at TEXT NOT NULL,
+    closed_at TEXT,
+    closed_by INTEGER
+  );
+  CREATE TABLE vb_staff (
+    user_id INTEGER PRIMARY KEY,
+    course INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];

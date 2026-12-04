@@ -1,0 +1,341 @@
+/**
+ * Данные ВИШБанка (решение 164): счета премии, журнал операций, заявки,
+ * мерч, заказы, оргкомитет. Отдельный класс поверх той же базы, чтобы не
+ * раздувать Repo (см. docs/TECH_DEBT.md). Журнал только дописывается.
+ */
+import { randomInt } from "node:crypto";
+import type { Db } from "../db/index.js";
+import { nowIso } from "../db/index.js";
+
+export type LinkState = "none" | "pending" | "confirmed";
+export type OpKind = "import" | "earn" | "penalty" | "spend" | "refund" | "transfer_out" | "transfer_in";
+export type ClaimState = "pending" | "approved" | "rejected";
+export type OrderState = "booked" | "issued" | "cancelled";
+
+export interface Member {
+  id: number;
+  fio: string;
+  groupKey: string;
+  cardNo: string;
+  userId: number | null;
+  linkState: LinkState;
+}
+
+export interface Op {
+  id: number;
+  memberId: number;
+  year: number;
+  kind: OpKind;
+  balance: number;
+  rating: number;
+  category: string | null;
+  title: string | null;
+  ref: string | null;
+  actorId: number | null;
+  createdAt: string;
+}
+
+export interface Claim {
+  id: number;
+  memberId: number;
+  title: string;
+  eventDate: string;
+  category: string;
+  level: string;
+  points: number;
+  state: ClaimState;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface Item {
+  id: number;
+  title: string;
+  price: number;
+  stock: number;
+  photo: string | null;
+  active: boolean;
+}
+
+export interface Order {
+  id: number;
+  memberId: number;
+  itemId: number;
+  price: number;
+  code: string;
+  state: OrderState;
+  createdAt: string;
+}
+
+interface MemberRow {
+  id: number;
+  fio: string;
+  group_key: string;
+  card_no: string;
+  user_id: number | null;
+  link_state: string;
+}
+const toMember = (r: MemberRow): Member => ({ id: r.id, fio: r.fio, groupKey: r.group_key, cardNo: r.card_no, userId: r.user_id, linkState: r.link_state === "confirmed" ? "confirmed" : r.link_state === "pending" ? "pending" : "none" });
+
+interface OpRow {
+  id: number;
+  member_id: number;
+  year: number;
+  kind: string;
+  balance: number;
+  rating: number;
+  category: string | null;
+  title: string | null;
+  ref: string | null;
+  actor_id: number | null;
+  created_at: string;
+}
+const toOp = (r: OpRow): Op => ({ id: r.id, memberId: r.member_id, year: r.year, kind: r.kind as OpKind, balance: r.balance, rating: r.rating, category: r.category, title: r.title, ref: r.ref, actorId: r.actor_id, createdAt: r.created_at });
+
+interface ClaimRow {
+  id: number;
+  member_id: number;
+  title: string;
+  event_date: string;
+  category: string;
+  level: string;
+  points: number;
+  state: string;
+  reason: string | null;
+  created_at: string;
+}
+const toClaim = (r: ClaimRow): Claim => ({ id: r.id, memberId: r.member_id, title: r.title, eventDate: r.event_date, category: r.category, level: r.level, points: r.points, state: r.state as ClaimState, reason: r.reason, createdAt: r.created_at });
+
+interface ItemRow {
+  id: number;
+  title: string;
+  price: number;
+  stock: number;
+  photo: string | null;
+  active: number;
+}
+const toItem = (r: ItemRow): Item => ({ id: r.id, title: r.title, price: r.price, stock: r.stock, photo: r.photo, active: !!r.active });
+
+interface OrderRow {
+  id: number;
+  member_id: number;
+  item_id: number;
+  price: number;
+  code: string;
+  state: string;
+  created_at: string;
+}
+const toOrder = (r: OrderRow): Order => ({ id: r.id, memberId: r.member_id, itemId: r.item_id, price: r.price, code: r.code, state: r.state as OrderState, createdAt: r.created_at });
+
+export interface NewOp {
+  memberId: number;
+  year: number;
+  kind: OpKind;
+  balance: number;
+  rating: number;
+  category?: string | null;
+  title?: string | null;
+  ref?: string | null;
+  actorId?: number | null;
+}
+
+export class VbStore {
+  constructor(private readonly db: Db) {}
+
+  /** Несколько записей разом: перевод — это списание и зачисление, они не должны разойтись. */
+  tx<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
+  }
+
+  // ---- счета ----
+  member(id: number): Member | null {
+    const r = this.db.prepare("SELECT * FROM vb_members WHERE id = ?").get(id) as MemberRow | undefined;
+    return r ? toMember(r) : null;
+  }
+
+  memberByUser(userId: number): Member | null {
+    const r = this.db.prepare("SELECT * FROM vb_members WHERE user_id = ?").get(userId) as MemberRow | undefined;
+    return r ? toMember(r) : null;
+  }
+
+  memberByCard(cardNo: string): Member | null {
+    const r = this.db.prepare("SELECT * FROM vb_members WHERE card_no = ?").get(cardNo) as MemberRow | undefined;
+    return r ? toMember(r) : null;
+  }
+
+  membersOfGroup(groupKey: string): Member[] {
+    return (this.db.prepare("SELECT * FROM vb_members WHERE group_key = ? ORDER BY fio").all(groupKey) as MemberRow[]).map(toMember);
+  }
+
+  allMembers(): Member[] {
+    return (this.db.prepare("SELECT * FROM vb_members ORDER BY group_key, fio").all() as MemberRow[]).map(toMember);
+  }
+
+  /** Счёт по ФИО в группе (без учёта регистра и ё) — для импорта таблицы. */
+  findMember(fio: string, groupKey: string): Member | null {
+    const key = fio.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+    return this.membersOfGroup(groupKey).find((m) => m.fio.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim() === key) ?? null;
+  }
+
+  private freeCardNo(): string {
+    for (;;) {
+      const no = String(randomInt(10_000_000, 100_000_000));
+      if (!this.memberByCard(no)) return no;
+    }
+  }
+
+  addMember(fio: string, groupKey: string): Member {
+    const id = this.db.prepare("INSERT INTO vb_members (fio, group_key, card_no, created_at) VALUES (?, ?, ?, ?)").run(fio, groupKey, this.freeCardNo(), nowIso()).lastInsertRowid;
+    return this.member(id)!;
+  }
+
+  setLink(memberId: number, userId: number | null, state: LinkState): void {
+    this.db.prepare("UPDATE vb_members SET user_id = ?, link_state = ? WHERE id = ?").run(userId, state, memberId);
+  }
+
+  pendingLinks(): Member[] {
+    return (this.db.prepare("SELECT * FROM vb_members WHERE link_state = 'pending' ORDER BY id").all() as MemberRow[]).map(toMember);
+  }
+
+  // ---- журнал ----
+  addOp(op: NewOp): number {
+    return this.db
+      .prepare("INSERT INTO vb_ops (member_id, year, kind, balance, rating, category, title, ref, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(op.memberId, op.year, op.kind, op.balance, op.rating, op.category ?? null, op.title ?? null, op.ref ?? null, op.actorId ?? null, nowIso()).lastInsertRowid;
+  }
+
+  totals(memberId: number, year: number): { balance: number; rating: number } {
+    const r = this.db.prepare("SELECT COALESCE(SUM(balance), 0) AS b, COALESCE(SUM(rating), 0) AS r FROM vb_ops WHERE member_id = ? AND year = ?").get(memberId, year) as { b: number; r: number };
+    return { balance: r.b, rating: r.r };
+  }
+
+  /** Рейтинг всех счетов за год (у кого нет операций — 0). */
+  ratings(year: number): Map<number, number> {
+    const rows = this.db.prepare("SELECT member_id AS id, SUM(rating) AS r FROM vb_ops WHERE year = ? GROUP BY member_id").all(year) as Array<{ id: number; r: number }>;
+    return new Map(rows.map((x) => [x.id, x.r]));
+  }
+
+  ops(memberId: number, year: number, limit = 100): Op[] {
+    return (this.db.prepare("SELECT * FROM vb_ops WHERE member_id = ? AND year = ? ORDER BY id DESC LIMIT ?").all(memberId, year, limit) as OpRow[]).map(toOp);
+  }
+
+  /** Сколько человек перевёл с начала месяца (createdAt — ISO UTC; граница месяца по Москве). */
+  transferredSince(memberId: number, sinceIso: string): number {
+    const r = this.db.prepare("SELECT COALESCE(SUM(-balance), 0) AS s FROM vb_ops WHERE member_id = ? AND kind = 'transfer_out' AND created_at >= ?").get(memberId, sinceIso) as { s: number };
+    return r.s;
+  }
+
+  hasImport(memberId: number, year: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM vb_ops WHERE member_id = ? AND year = ? AND kind = 'import' LIMIT 1").get(memberId, year);
+  }
+
+  // ---- заявки ----
+  addClaim(c: { memberId: number; title: string; eventDate: string; category: string; level: string; points: number }): number {
+    return this.db
+      .prepare("INSERT INTO vb_claims (member_id, title, event_date, category, level, points, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(c.memberId, c.title, c.eventDate, c.category, c.level, c.points, nowIso()).lastInsertRowid;
+  }
+
+  claim(id: number): Claim | null {
+    const r = this.db.prepare("SELECT * FROM vb_claims WHERE id = ?").get(id) as ClaimRow | undefined;
+    return r ? toClaim(r) : null;
+  }
+
+  claimsOf(memberId: number, limit = 30): Claim[] {
+    return (this.db.prepare("SELECT * FROM vb_claims WHERE member_id = ? ORDER BY id DESC LIMIT ?").all(memberId, limit) as ClaimRow[]).map(toClaim);
+  }
+
+  pendingClaims(): Claim[] {
+    return (this.db.prepare("SELECT * FROM vb_claims WHERE state = 'pending' ORDER BY id").all() as ClaimRow[]).map(toClaim);
+  }
+
+  /** Решение по заявке — только если она ещё ждёт (двое старост не начислят дважды). */
+  decideClaim(id: number, state: "approved" | "rejected", by: number, reason: string | null): boolean {
+    return this.db.prepare("UPDATE vb_claims SET state = ?, reason = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending'").run(state, reason, by, nowIso(), id).changes > 0;
+  }
+
+  // ---- мерч ----
+  items(includeHidden = false): Item[] {
+    return (this.db.prepare(`SELECT * FROM vb_items ${includeHidden ? "" : "WHERE active = 1"} ORDER BY price, id`).all() as ItemRow[]).map(toItem);
+  }
+
+  item(id: number): Item | null {
+    const r = this.db.prepare("SELECT * FROM vb_items WHERE id = ?").get(id) as ItemRow | undefined;
+    return r ? toItem(r) : null;
+  }
+
+  /** Новый товар или правка того, что с тем же названием. */
+  upsertItem(title: string, price: number, stock: number, photo: string | null): Item {
+    const old = (this.db.prepare("SELECT * FROM vb_items WHERE lower(title) = lower(?)").get(title) as ItemRow | undefined) ?? null;
+    if (old) {
+      this.db.prepare("UPDATE vb_items SET title = ?, price = ?, stock = ?, photo = COALESCE(?, photo), active = 1 WHERE id = ?").run(title, price, stock, photo, old.id);
+      return this.item(old.id)!;
+    }
+    const id = this.db.prepare("INSERT INTO vb_items (title, price, stock, photo, created_at) VALUES (?, ?, ?, ?, ?)").run(title, price, stock, photo, nowIso()).lastInsertRowid;
+    return this.item(id)!;
+  }
+
+  hideItem(id: number): boolean {
+    return this.db.prepare("UPDATE vb_items SET active = 0 WHERE id = ?").run(id).changes > 0;
+  }
+
+  /** Взять одну штуку со склада; false — кончилось. */
+  takeStock(itemId: number): boolean {
+    return this.db.prepare("UPDATE vb_items SET stock = stock - 1 WHERE id = ? AND stock > 0 AND active = 1").run(itemId).changes > 0;
+  }
+
+  returnStock(itemId: number): void {
+    this.db.prepare("UPDATE vb_items SET stock = stock + 1 WHERE id = ?").run(itemId);
+  }
+
+  // ---- заказы ----
+  addOrder(memberId: number, itemId: number, price: number): Order {
+    // Код получения — 4 цифры, уникальный среди ждущих выдачи.
+    let code = "";
+    do code = String(randomInt(0, 10_000)).padStart(4, "0");
+    while (this.db.prepare("SELECT 1 FROM vb_orders WHERE code = ? AND state = 'booked'").get(code));
+    const id = this.db.prepare("INSERT INTO vb_orders (member_id, item_id, price, code, created_at) VALUES (?, ?, ?, ?, ?)").run(memberId, itemId, price, code, nowIso()).lastInsertRowid;
+    return this.order(id)!;
+  }
+
+  order(id: number): Order | null {
+    const r = this.db.prepare("SELECT * FROM vb_orders WHERE id = ?").get(id) as OrderRow | undefined;
+    return r ? toOrder(r) : null;
+  }
+
+  orderByCode(code: string): Order | null {
+    const r = this.db.prepare("SELECT * FROM vb_orders WHERE code = ? AND state = 'booked'").get(code) as OrderRow | undefined;
+    return r ? toOrder(r) : null;
+  }
+
+  ordersOf(memberId: number, limit = 20): Order[] {
+    return (this.db.prepare("SELECT * FROM vb_orders WHERE member_id = ? ORDER BY id DESC LIMIT ?").all(memberId, limit) as OrderRow[]).map(toOrder);
+  }
+
+  bookedOrders(): Order[] {
+    return (this.db.prepare("SELECT * FROM vb_orders WHERE state = 'booked' ORDER BY id").all() as OrderRow[]).map(toOrder);
+  }
+
+  closeOrder(id: number, state: "issued" | "cancelled", by: number): boolean {
+    return this.db.prepare("UPDATE vb_orders SET state = ?, closed_at = ?, closed_by = ? WHERE id = ? AND state = 'booked'").run(state, nowIso(), by, id).changes > 0;
+  }
+
+  // ---- оргкомитет ----
+  /** Курс, за который человек отвечает: 0 — все курсы; null — не в оргкомитете. */
+  staffCourse(userId: number): number | null {
+    const r = this.db.prepare("SELECT course FROM vb_staff WHERE user_id = ?").get(userId) as { course: number } | undefined;
+    return r ? r.course : null;
+  }
+
+  setStaff(userId: number, course: number): void {
+    this.db.prepare("INSERT INTO vb_staff (user_id, course, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET course = excluded.course").run(userId, course, nowIso());
+  }
+
+  delStaff(userId: number): boolean {
+    return this.db.prepare("DELETE FROM vb_staff WHERE user_id = ?").run(userId).changes > 0;
+  }
+
+  staff(): Array<{ userId: number; course: number }> {
+    return (this.db.prepare("SELECT user_id AS userId, course FROM vb_staff ORDER BY course, user_id").all() as Array<{ userId: number; course: number }>);
+  }
+}

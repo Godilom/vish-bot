@@ -30,6 +30,10 @@ import { ChatService } from "./chat/service.js";
 import { importLegacyCanned, seedDefaultQa } from "./chat/importCanned.js";
 import { notifyRecorderEffect } from "./bot/recNotify.js";
 import { MaxBridge } from "./max/bridge.js";
+import { isMaxChat } from "./max/store.js";
+import { VishBank } from "./vishbank/service.js";
+import { VbStore } from "./vishbank/store.js";
+import { vbIsOpen, vbOpenKeyboard } from "./bot/handlers/vishbank.js";
 import { menuFor } from "./bot/keyboards.js";
 import { CalendarPush } from "./calendar/push.js";
 
@@ -134,7 +138,26 @@ async function main(): Promise<void> {
     ? new MaxBridge({ token: config.MAX_BOT_TOKEN, proxyUrl: config.HTTPS_PROXY, repo, botToken: config.BOT_TOKEN, newsChatIds: config.NEWS_CHANNEL_IDS, menuFor })
     : null;
   if (!max) logger.info("MAX bridge disabled: MAX_BOT_TOKEN not set");
-  const deps: Deps = { config, repo, service, renderer, ask, teachers, webinars, students, known, teacherRegistry, chat, personal, news: null, http: null, inline: false, botUsername: null, pending: new Map(), startedAt: new Date(), max };
+  // ВИШБанк (решение 164): кошелёк премии «ВИШенка», мини-приложение в Telegram и МАКС.
+  // Уведомления — через бота (deps.mainApi появится после bot.init); в МАКС их доставит мост.
+  let vbDeps: Deps | null = null;
+  const vishbank = new VishBank({
+    store: new VbStore(db),
+    groups: () => service.groups(),
+    userGroup: (uid) => repo.getUser(uid)?.groupKey ?? null,
+    isAdmin: (uid) => (isMaxChat(uid) ? (config.MAX_ADMIN_IDS?.includes(repo.maxIdOf(uid) ?? -1) ?? false) : config.ADMIN_IDS.includes(uid)),
+    admins: () => config.ADMIN_IDS,
+    isOpen: () => vbIsOpen(repo),
+    transfers: config.VB_TRANSFERS,
+    transferMonthLimit: config.VB_TRANSFER_LIMIT,
+    notify: (uid, html) => {
+      const api = vbDeps?.mainApi;
+      if (!api || !vbDeps) return;
+      void api.sendMessage(uid, html, { parse_mode: "HTML", reply_markup: vbOpenKeyboard(vbDeps) }).catch((err: unknown) => logger.debug({ err: String(err).slice(0, 120) }, "вишбанк: уведомление не доставлено"));
+    },
+  });
+  const deps: Deps = { config, repo, service, renderer, ask, teachers, webinars, students, known, teacherRegistry, chat, personal, news: null, http: null, inline: false, botUsername: null, pending: new Map(), startedAt: new Date(), max, vishbank };
+  vbDeps = deps;
   const bot = createBot(deps);
   await bot.init();
   chat?.setBotUsername(bot.botInfo.username ?? null);
@@ -188,6 +211,8 @@ async function main(): Promise<void> {
           botToken: config.BOT_TOKEN,
           contactEmail: config.CONTACT_EMAIL,
           calendarPush,
+          vishbank,
+          maxBotToken: config.MAX_BOT_TOKEN,
           // Слайды приходят с отдельного сервера записи; рассылку делает бот.
           onSlides: (deck) => void notifier.sendSlideDeck(deck).catch((err: unknown) => logger.warn({ err: String(err) }, "рассылка слайдов не удалась")),
           // Отчёт записывалки: карточки заявок админу, вести студентам, потеря доступа слота.
