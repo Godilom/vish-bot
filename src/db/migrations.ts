@@ -762,4 +762,6 @@ export const MIGRATIONS: string[] = [
   `,
   // 165: ВИШБанк — когда человек последний раз открывал уведомления (колокольчик).
   `ALTER TABLE vb_members ADD COLUMN seen_at TEXT;`,
+  // 167: ВИШБанк по Положению 2026 — подтверждение к заявке в электронном виде (п. 3.5).
+  `ALTER TABLE vb_claims ADD COLUMN proof TEXT;`,
 ];

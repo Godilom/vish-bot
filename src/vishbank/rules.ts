@@ -1,41 +1,67 @@
 /**
- * Правила ВИШБанка по Положению о премии «ВИШенка» (Старостат ВИШ, 2025).
+ * Правила ВИШБанка по Положению о премии «ВИШенка» (Старостат ВИШ, редакция 2026, решение 167).
  * Только чистые функции: годы, баллы, подписи. Без базы и сети.
  *
  * - Период — учебный год, 1 сентября — 31 августа (п. 3.1).
  * - Рейтинг = заработано − штрафы (п. 3.3); обмен и переводы его не трогают (п. 3.7).
  * - Баланс для обмена = заработано − штрафы − обмены ± переводы; 31 августа обнуляется (п. 3.9).
- * - Баллы по уровню: ЧувГУ 2, город 3, регион 4, Россия 5, мир 6 (Приложение № 1).
- * - Документы — старосте курса не позже 14 дней (п. 3.5).
+ * - Баллы по уровню награды: университетский 2 … международный 6; виды деятельности —
+ *   по вилке, точное число выбирает оргкомитет (Приложение № 1).
+ * - Подтверждение в электронном виде не позже 30 дней после события (п. 3.5).
+ * - Штраф — не больше половины баллов, набранных в текущем месяце, не чаще раза в семестр,
+ *   до нуля не обнуляет (п. 3.12).
+ * - Члены оргкомитета в премии не участвуют (п. 1.5.1).
  */
 
 /** Москва: UTC+3 круглый год. */
 const MSK_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * За что начисляют (Приложение № 1). Две части таблицы: уровень полученной награды
+ * (баллы фиксированы) и вид деятельности (вилка — точное число ставит оргкомитет при
+ * одобрении). points — минимум, max — максимум. claim: false — заявку не подать,
+ * начисляет только оргкомитет (системная работа — раз в месяц, командные — всей группе).
+ * Старые id уровней (chuvsu, city, …) сохранены: они уже лежат в заявках.
+ */
 export const LEVELS = [
-  { id: "chuvsu", title: "ЧувГУ", points: 2 },
-  { id: "city", title: "город", points: 3 },
-  { id: "region", title: "регион", points: 4 },
-  { id: "russia", title: "Россия", points: 5 },
-  { id: "world", title: "мир", points: 6 },
+  { id: "chuvsu", short: "Университет", kind: "award", title: "Университетский", points: 2, max: 2, claim: true },
+  { id: "city", short: "Город", kind: "award", title: "Городской", points: 3, max: 3, claim: true },
+  { id: "region", short: "Регион", kind: "award", title: "Региональный", points: 4, max: 4, claim: true },
+  { id: "russia", short: "Россия", kind: "award", title: "Федеральный", points: 5, max: 5, claim: true },
+  { id: "world", short: "Мир", kind: "award", title: "Международный", points: 6, max: 6, claim: true },
+  { id: "creative", short: "Креатив", kind: "activity", title: "Креатив: контент, идеи, дизайн для ВИШ", points: 1, max: 2, claim: true },
+  { id: "helper", short: "Помощь", kind: "activity", title: "Помощь: оформление, организация, поручения дирекции", points: 1, max: 2, claim: true },
+  { id: "quota", short: "Квотное", kind: "activity", title: "Квотное мероприятие: лекция, форум, встреча, концерт", points: 1, max: 2, claim: true },
+  { id: "system", short: "Системная", kind: "activity", title: "Системная работа: староста, наставник, куратор, организатор", points: 2, max: 5, claim: false },
+  { id: "team", short: "Командное", kind: "activity", title: "Командное: группа выполнила показатель", points: 1, max: 1, claim: false },
 ] as const;
 export type LevelId = (typeof LEVELS)[number]["id"];
 
+/**
+ * Направления деятельности (п. 1.4). staff — только для начисления оргкомитетом:
+ * «Мероприятие ВИШ» осталось для старых записей и начислений без заявки.
+ */
 export const CATEGORIES = [
-  { id: "study", title: "Учебная" },
-  { id: "science", title: "Научная" },
-  { id: "social", title: "Общественная" },
-  { id: "sport", title: "Спорт" },
-  { id: "vish", title: "Мероприятие ВИШ" },
+  { id: "study", title: "Учебная", staff: false },
+  { id: "science", title: "Научная", staff: false },
+  { id: "social", title: "Общественная", staff: false },
+  { id: "sport", title: "Спортивная", staff: false },
+  { id: "creative", title: "Творческая", staff: false },
+  { id: "vish", title: "Мероприятие ВИШ", staff: true },
 ] as const;
 export type CategoryId = (typeof CATEGORIES)[number]["id"];
 
 export const levelOf = (id: string): (typeof LEVELS)[number] | undefined => LEVELS.find((l) => l.id === id);
 export const categoryOf = (id: string): (typeof CATEGORIES)[number] | undefined => CATEGORIES.find((c) => c.id === id);
 
-/** Срок подачи документов после события (п. 3.5). */
-export const CLAIM_DAYS = 14;
+/** «+2» или «+1–2» — как в Приложении № 1. */
+export const pointsLabel = (l: { points: number; max: number }): string => (l.max > l.points ? `+${l.points}–${l.max}` : `+${l.points}`);
+
+/** Срок подачи подтверждения после события (п. 3.5). */
+export const CLAIM_DAYS = 30;
+/** Штраф: доля баллов, набранных в текущем месяце (п. 3.12). */
+export const PENALTY_MONTH_SHARE = 0.5;
 /** Сколько заявок может ждать старосту одновременно у одного человека. */
 export const PENDING_CLAIMS_LIMIT = 5;
 /** Сколько ВИШенок можно перевести за календарный месяц (по умолчанию). */
@@ -47,6 +73,8 @@ export const NOMINATIONS = [
   { title: "Лучший медийщик", about: "только медиакоманда ВИШ" },
   { title: "Интеллект года", about: "научная деятельность" },
   { title: "Академический лидер", about: "без троек за 2 года" },
+  { title: "Спортсмен года", about: "соревнования за ВИШ" },
+  { title: "Творческая личность года", about: "творчество для ВИШ" },
 ] as const;
 
 /** Дата по Москве: { y, m (1..12), d }. */
@@ -74,6 +102,17 @@ export function daysToBurn(now: number): number {
   return Math.round((Date.UTC(year + 1, 7, 31) - today) / DAY_MS);
 }
 
+/**
+ * Начало семестра, к которому относится момент, YYYY-MM-DD по Москве:
+ * осенний — с 1 сентября, весенний — с 1 февраля (для штрафа «раз в семестр», п. 3.12).
+ */
+export function semesterStartIso(now: number): string {
+  const { y, m } = mskDate(now);
+  if (m >= 9) return `${y}-09-01`;
+  if (m === 1) return `${y - 1}-09-01`;
+  return `${y}-02-01`;
+}
+
 /** Месяц для лимита переводов: «2026-12». */
 export function monthKey(now: number): string {
   const { y, m } = mskDate(now);
@@ -91,12 +130,12 @@ export function daysBetween(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
 }
 
-/** Проверка даты события для заявки: не в будущем и не старше 14 дней. */
+/** Проверка даты события для заявки: не в будущем и не старше 30 дней. */
 export function claimDateProblem(eventDate: string, now: number): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || Number.isNaN(Date.parse(`${eventDate}T00:00:00Z`))) return "Укажи дату события.";
   const age = daysBetween(eventDate, todayIso(now));
   if (age < 0) return "Событие ещё не прошло — заявку можно подать после него.";
-  if (age > CLAIM_DAYS) return `Срок подачи — ${CLAIM_DAYS} дней после события (п. 3.5 Положения). Если опоздал по уважительной причине — подойди к старосте курса.`;
+  if (age > CLAIM_DAYS) return `Срок подачи — ${CLAIM_DAYS} дней после события (п. 3.5 Положения). Если опоздал по уважительной причине, напиши старосте курса.`;
   return null;
 }
 

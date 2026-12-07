@@ -45,6 +45,8 @@ export interface Claim {
   points: number;
   state: ClaimState;
   reason: string | null;
+  /** Подтверждение: ссылка, где лежит фото или скриншот, кто из организаторов подтвердит (п. 3.5). */
+  proof: string | null;
   decidedAt: string | null;
   createdAt: string;
 }
@@ -105,10 +107,11 @@ interface ClaimRow {
   points: number;
   state: string;
   reason: string | null;
+  proof?: string | null;
   decided_at?: string | null;
   created_at: string;
 }
-const toClaim = (r: ClaimRow): Claim => ({ id: r.id, memberId: r.member_id, title: r.title, eventDate: r.event_date, category: r.category, level: r.level, points: r.points, state: r.state as ClaimState, reason: r.reason, decidedAt: r.decided_at ?? null, createdAt: r.created_at });
+const toClaim = (r: ClaimRow): Claim => ({ id: r.id, memberId: r.member_id, title: r.title, eventDate: r.event_date, category: r.category, level: r.level, points: r.points, state: r.state as ClaimState, reason: r.reason, proof: r.proof ?? null, decidedAt: r.decided_at ?? null, createdAt: r.created_at });
 
 interface ItemRow {
   id: number;
@@ -241,15 +244,28 @@ export class VbStore {
     return r.s;
   }
 
+  /** Сколько начислено (в рейтинг) с момента sinceIso — для предела штрафа (п. 3.12). */
+  earnedSince(memberId: number, sinceIso: string): number {
+    const r = this.db.prepare("SELECT COALESCE(SUM(rating), 0) AS s FROM vb_ops WHERE member_id = ? AND kind = 'earn' AND rating > 0 AND created_at >= ?").get(memberId, sinceIso) as { s: number };
+    return r.s;
+  }
+
+  /** Был ли штраф с момента sinceIso — «не более одного раза за семестр» (п. 3.12). */
+  penaltySince(memberId: number, sinceIso: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM vb_ops WHERE member_id = ? AND kind = 'penalty' AND created_at >= ? LIMIT 1").get(memberId, sinceIso);
+  }
+
   hasImport(memberId: number, year: number): boolean {
     return !!this.db.prepare("SELECT 1 FROM vb_ops WHERE member_id = ? AND year = ? AND kind = 'import' LIMIT 1").get(memberId, year);
   }
 
   // ---- заявки ----
-  addClaim(c: { memberId: number; title: string; eventDate: string; category: string; level: string; points: number }): number {
-    return this.db
-      .prepare("INSERT INTO vb_claims (member_id, title, event_date, category, level, points, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(c.memberId, c.title, c.eventDate, c.category, c.level, c.points, nowIso()).lastInsertRowid;
+  addClaim(c: { memberId: number; title: string; eventDate: string; category: string; level: string; points: number; proof?: string | null }): number {
+    return Number(
+      this.db
+        .prepare("INSERT INTO vb_claims (member_id, title, event_date, category, level, points, proof, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(c.memberId, c.title, c.eventDate, c.category, c.level, c.points, c.proof ?? null, nowIso()).lastInsertRowid,
+    );
   }
 
   claim(id: number): Claim | null {
@@ -266,7 +282,8 @@ export class VbStore {
   }
 
   /** Решение по заявке — только если она ещё ждёт (двое старост не начислят дважды). */
-  decideClaim(id: number, state: "approved" | "rejected", by: number, reason: string | null): boolean {
+  decideClaim(id: number, state: "approved" | "rejected", by: number, reason: string | null, points?: number): boolean {
+    if (points !== undefined) return this.db.prepare("UPDATE vb_claims SET state = ?, reason = ?, decided_by = ?, decided_at = ?, points = ? WHERE id = ? AND state = 'pending'").run(state, reason, by, nowIso(), points, id).changes > 0;
     return this.db.prepare("UPDATE vb_claims SET state = ?, reason = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending'").run(state, reason, by, nowIso(), id).changes > 0;
   }
 

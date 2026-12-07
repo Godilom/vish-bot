@@ -21,7 +21,10 @@ import {
   monthKey,
   NOMINATIONS,
   normName,
+  PENALTY_MONTH_SHARE,
   PENDING_CLAIMS_LIMIT,
+  pointsLabel,
+  semesterStartIso,
   shortName,
   todayIso,
   vishenok,
@@ -103,6 +106,15 @@ export class VishBank {
     return this.d.store.staffCourse(uid);
   }
 
+  /**
+   * Член оргкомитета премии (список /vb_staff) в ней не участвует (п. 1.5.1):
+   * ему не начисляют и его нет в рейтинге. Админы бота сюда не входят —
+   * они не обязательно в оргкомитете.
+   */
+  private organizer(m: Member): boolean {
+    return m.userId !== null && this.d.store.staffCourse(m.userId) !== null;
+  }
+
   private inScope(scope: number | null, m: Member): boolean {
     return scope !== null && (scope === 0 || this.courseOf(m) === scope);
   }
@@ -133,8 +145,8 @@ export class VishBank {
       m = this.d.store.member(m.id);
     }
     const common = {
-      levels: LEVELS,
-      categories: CATEGORIES,
+      levels: LEVELS.map((l) => ({ ...l, label: pointsLabel(l) })),
+      categories: CATEGORIES.filter((c) => !c.staff),
       nominations: NOMINATIONS,
       staff: this.staffScope(v.uid) !== null,
       transfers: { enabled: this.d.transfers, limit: this.d.transferMonthLimit },
@@ -151,10 +163,11 @@ export class VishBank {
     const { balance, rating } = this.d.store.totals(m.id, year);
     const course = this.courseOf(m);
     const ratings = this.d.store.ratings(year);
+    const organizer = this.organizer(m);
     const board = (filter: (x: Member) => boolean) => {
       const rows = this.d.store
         .allMembers()
-        .filter(filter)
+        .filter((x) => filter(x) && (x.id === m.id || !this.organizer(x)))
         .map((x) => ({ m: x, r: ratings.get(x.id) ?? 0 }))
         .filter((x) => x.r > 0 || x.m.id === m.id)
         .sort((a, b) => b.r - a.r || a.m.fio.localeCompare(b.m.fio));
@@ -191,6 +204,7 @@ export class VishBank {
         linkState: m.linkState,
         balance,
         rating,
+        organizer,
       },
       rating: { course: board((x) => this.courseOf(x) === course), all: board(() => true) },
       // Ждущие заявки — сверху, дальше всё по времени.
@@ -333,8 +347,9 @@ export class VishBank {
 
   // ---------- заявка ----------
 
-  claim(v: Viewer, body: { title?: unknown; date?: unknown; category?: unknown; level?: unknown }): Json {
+  claim(v: Viewer, body: { title?: unknown; date?: unknown; category?: unknown; level?: unknown; proof?: unknown }): Json {
     const m = this.mine(v, false);
+    if (this.organizer(m)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1 Положения).");
     const title = String(body.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (title.length < 3) throw new VbError("Напиши, что было: «Олимпиада по физике».");
     const date = String(body.date ?? "");
@@ -342,12 +357,14 @@ export class VishBank {
     if (problem) throw new VbError(problem);
     const cat = categoryOf(String(body.category ?? ""));
     const lvl = levelOf(String(body.level ?? ""));
-    if (!cat || !lvl) throw new VbError("Выбери направление и уровень.");
+    if (!cat || cat.staff || !lvl || !lvl.claim) throw new VbError("Выбери направление и за что баллы.");
+    const proof = String(body.proof ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (proof.length < 5) throw new VbError("Добавь подтверждение: ссылку на пост или фото, или кто из организаторов подтвердит.");
     if (this.d.store.claimsOf(m.id, 50).filter((c) => c.state === "pending").length >= PENDING_CLAIMS_LIMIT) throw new VbError(`У тебя уже ${PENDING_CLAIMS_LIMIT} заявок ждут старосту — дождись решения.`);
-    const id = this.d.store.addClaim({ memberId: m.id, title, eventDate: date, category: cat.id, level: lvl.id, points: lvl.points });
+    const id = this.d.store.addClaim({ memberId: m.id, title, eventDate: date, category: cat.id, level: lvl.id, points: lvl.points, proof });
     logger.info({ claim: id, member: m.id, points: lvl.points }, "вишбанк: заявка");
-    this.sayStaff(this.courseOf(m), `🍒 Заявка на ВИШенки: ${esc(initials(m.fio))}, ${esc(this.groupTitle(m.groupKey))} · +${lvl.points}. Проверь в «Оргкомитет».`);
-    return { ok: true, id, points: lvl.points };
+    this.sayStaff(this.courseOf(m), `🍒 Заявка на ВИШенки: ${esc(initials(m.fio))}, ${esc(this.groupTitle(m.groupKey))} · ${pointsLabel(lvl)}. Проверь в «Оргкомитет».`);
+    return { ok: true, id, points: lvl.points, max: lvl.max };
   }
 
   // ---------- магазин ----------
@@ -450,7 +467,7 @@ export class VishBank {
       .pendingClaims()
       .map((c) => ({ c, m: inScope(c.memberId) }))
       .filter((x): x is { c: Claim; m: Member } => !!x.m)
-      .map(({ c, m }) => ({ id: c.id, who: initials(m.fio), group: this.groupTitle(m.groupKey), title: c.title, date: c.eventDate, category: categoryOf(c.category)?.title ?? c.category, level: levelOf(c.level)?.title ?? c.level, points: c.points, at: c.createdAt }));
+      .map(({ c, m }) => ({ id: c.id, who: initials(m.fio), group: this.groupTitle(m.groupKey), title: c.title, date: c.eventDate, category: categoryOf(c.category)?.title ?? c.category, level: levelOf(c.level)?.title ?? c.level, points: c.points, max: Math.max(c.points, levelOf(c.level)?.max ?? c.points), proof: c.proof, organizer: this.organizer(m), at: c.createdAt }));
     const links = this.d.store
       .pendingLinks()
       .filter((m) => this.inScope(scope, m))
@@ -461,23 +478,33 @@ export class VishBank {
       .map((o) => ({ o, m: inScope(o.memberId) }))
       .filter((x): x is { o: Order; m: Member } => !!x.m)
       .map(({ o, m }) => ({ id: o.id, who: initials(m.fio), group: this.groupTitle(m.groupKey), title: items.get(o.itemId)?.title ?? "мерч", price: o.price }));
-    return { scope, claims, links, orders, levels: LEVELS, categories: CATEGORIES };
+    const groups = this.d
+      .groups()
+      .filter((g) => scope === 0 || g.course === scope)
+      .map((g) => ({ key: g.key, title: g.title, course: g.course }));
+    return { scope, claims, links, orders, groups, levels: LEVELS.map((l) => ({ ...l, label: pointsLabel(l) })), categories: CATEGORIES, penalty: { share: PENALTY_MONTH_SHARE } };
   }
 
-  approveClaim(v: Viewer, id: number): Json {
+  /** Одобрить заявку. points — для видов деятельности с вилкой (1–2): число в её пределах; без него — минимум. */
+  approveClaim(v: Viewer, id: number, pointsRaw?: unknown): Json {
     const scope = this.scopeOrThrow(v);
     const c = this.d.store.claim(id);
     const m = c ? this.d.store.member(c.memberId) : null;
     if (!c || !m || !this.inScope(scope, m)) throw new VbError("Заявка не найдена.");
+    if (this.organizer(m)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1). Отклони заявку.");
+    const lvl = levelOf(c.level);
+    const max = Math.max(c.points, lvl?.max ?? c.points);
+    const points = pointsRaw === undefined || pointsRaw === null || pointsRaw === "" ? c.points : Number(pointsRaw);
+    if (!Number.isInteger(points) || points < c.points || points > max) throw new VbError(`Можно начислить от ${c.points} до ${max}.`);
     const year = this.year();
     this.d.store.tx(() => {
-      if (!this.d.store.decideClaim(id, "approved", v.uid, null)) throw new VbError("По заявке уже решили.");
-      this.d.store.addOp({ memberId: m.id, year, kind: "earn", balance: c.points, rating: c.points, category: c.category, title: `${c.title}, ${levelOf(c.level)?.title ?? ""}`.replace(/, $/, ""), ref: `claim:${id}`, actorId: v.uid });
+      if (!this.d.store.decideClaim(id, "approved", v.uid, null, points)) throw new VbError("По заявке уже решили.");
+      this.d.store.addOp({ memberId: m.id, year, kind: "earn", balance: points, rating: points, category: c.category, title: `${c.title}, ${lvl?.title ?? ""}`.replace(/, $/, ""), ref: `claim:${id}`, actorId: v.uid });
     });
-    logger.info({ claim: id, member: m.id, points: c.points }, "вишбанк: заявка одобрена");
+    logger.info({ claim: id, member: m.id, points }, "вишбанк: заявка одобрена");
     const t = this.d.store.totals(m.id, year);
-    this.say(m.userId, `🍒 <b>+${c.points} ${vishenok(c.points)}</b>\nОргкомитет одобрил заявку: ${esc(c.title)}.\nНа карте ${t.balance} · рейтинг ${t.rating}.`);
-    return { ok: true };
+    this.say(m.userId, `🍒 <b>+${points} ${vishenok(points)}</b>\nОргкомитет одобрил заявку: ${esc(c.title)}.\nНа карте ${t.balance} · рейтинг ${t.rating}.`);
+    return { ok: true, points };
   }
 
   rejectClaim(v: Viewer, id: number, reasonRaw: unknown): Json {
@@ -514,7 +541,8 @@ export class VishBank {
     const title = this.d.store.item(o.itemId)?.title ?? "мерч";
     logger.info({ order: o.id }, "вишбанк: выдано");
     this.say(m.userId, `🍒 Выдано: ${esc(title)}. Спасибо, что участвуешь!`);
-    return { ok: true, who: initials(m.fio), title };
+    // п. 4.7: выдача — с фото или видео и постом в соцсетях ВИШ под #вишенка_виш.
+    return { ok: true, who: initials(m.fio), title, reminder: "Сфотографируй выдачу для соцсетей ВИШ: #вишенка_виш" };
   }
 
   /** Отменить бронь за студента (кончился мерч, не пришёл): баллы возвращаются. */
@@ -541,7 +569,7 @@ export class VishBank {
     return { found };
   }
 
-  /** Начисление или штраф без заявки. points > 0 — начисление, < 0 — штраф (п. 3.11). */
+  /** Начисление или штраф без заявки. points > 0 — начисление, < 0 — штраф (п. 3.11, предел — п. 3.12). */
   award(v: Viewer, body: { member?: unknown; points?: unknown; category?: unknown; title?: unknown }): Json {
     const scope = this.scopeOrThrow(v);
     const m = this.d.store.member(Number(body.member));
@@ -550,21 +578,62 @@ export class VishBank {
     if (!Number.isInteger(points) || points === 0 || Math.abs(points) > 50) throw new VbError("Сколько ВИШенок? От −50 до 50, не 0.");
     const title = String(body.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (title.length < 3) throw new VbError(points > 0 ? "За что начисляем?" : "Причина штрафа?");
+    if (points > 0 && this.organizer(m)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1 Положения).");
     const cat = points > 0 ? (categoryOf(String(body.category ?? ""))?.id ?? "other") : null;
     const year = this.year();
     let delta = points;
     this.d.store.tx(() => {
       if (points < 0) {
-        // Штраф не уводит рейтинг ниже нуля; вычтенное «возвращается в банк» (п. 3.13).
+        delta = -this.penaltyRoom(m, year, -points);
         const t = this.d.store.totals(m.id, year);
-        delta = -Math.min(-points, Math.max(0, t.rating));
-        if (delta === 0) throw new VbError("Рейтинг и так 0.");
+        // Вычтенное «возвращается в банк» (п. 3.13); баланс ниже нуля не уходит.
         this.d.store.addOp({ memberId: m.id, year, kind: "penalty", balance: -Math.min(-delta, Math.max(0, t.balance)), rating: delta, title, actorId: v.uid });
       } else this.d.store.addOp({ memberId: m.id, year, kind: "earn", balance: points, rating: points, category: cat, title, actorId: v.uid });
     });
     logger.info({ member: m.id, points: delta }, "вишбанк: ручное начисление");
     this.say(m.userId, delta > 0 ? `🍒 <b>+${delta} ${vishenok(delta)}</b>: ${esc(title)}.` : `🍒 Штраф ${delta} ${vishenok(delta)}: ${esc(title)}.`);
     return { ok: true, points: delta };
+  }
+
+  /**
+   * Сколько можно снять штрафом (п. 3.12): не больше половины баллов, набранных
+   * в текущем месяце, не чаще раза в семестр, и рейтинг целиком не обнуляется.
+   * Просили больше — снимаем, сколько можно; нельзя совсем — объясняем почему.
+   */
+  private penaltyRoom(m: Member, year: number, asked: number): number {
+    const sem = semesterStartIso(this.now());
+    const semStart = new Date(Date.parse(`${sem}T00:00:00Z`) - 3 * 60 * 60 * 1000).toISOString();
+    if (this.d.store.penaltySince(m.id, semStart)) throw new VbError("В этом семестре штраф уже был: по п. 3.12 — не чаще раза в семестр.");
+    const month = this.d.store.earnedSince(m.id, this.monthStartIso());
+    const cap = Math.floor(month * PENALTY_MONTH_SHARE);
+    if (cap < 1) throw new VbError(`В этом месяце студенту начислено ${month} ${vishenok(month)}: штраф — не больше половины баллов за текущий месяц (п. 3.12).`);
+    const { rating } = this.d.store.totals(m.id, year);
+    const room = Math.min(asked, cap, rating - 1);
+    if (room < 1) throw new VbError("Полностью обнулять рейтинг нельзя (п. 3.12).");
+    return room;
+  }
+
+  /**
+   * Командное достижение (Приложение № 1): +1 каждому из группы по представлению
+   * старосты. Кроме членов оргкомитета (п. 1.5.1). Возвращает, скольким начислили.
+   */
+  awardGroup(v: Viewer, body: { group?: unknown; title?: unknown; category?: unknown }): Json {
+    const scope = this.scopeOrThrow(v);
+    const g = this.group(String(body.group ?? ""));
+    if (!g || (scope !== 0 && g.course !== scope)) throw new VbError("Группа не найдена.");
+    const title = String(body.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (title.length < 3) throw new VbError("За что начисляем группе?");
+    const cat = categoryOf(String(body.category ?? ""))?.id ?? "social";
+    const points = levelOf("team")!.points;
+    const year = this.year();
+    const members = this.d.store.membersOfGroup(g.key).filter((m) => !this.organizer(m));
+    if (!members.length) throw new VbError("В списке премии этой группы никого нет.");
+    this.d.store.tx(() => {
+      for (const m of members) this.d.store.addOp({ memberId: m.id, year, kind: "earn", balance: points, rating: points, category: cat, title: `${title}, командное`, ref: `team:${g.key}`, actorId: v.uid });
+    });
+    logger.info({ count: members.length, points }, "вишбанк: командное начисление");
+    for (const m of members) this.say(m.userId, `🍒 <b>+${points} ${vishenok(points)}</b> всей группе: ${esc(title)}.`);
+    return { ok: true, count: members.length, points, group: g.title };
   }
 
   // ---------- для бота ----------

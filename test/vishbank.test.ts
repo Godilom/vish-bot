@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import type { Server } from "node:http";
 import { InlineKeyboard } from "grammy";
@@ -59,6 +59,10 @@ function setup(over: Partial<VbDeps> = {}) {
 
 const find = (q: string) => findGroup(GROUPS, q);
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("ВИШБанк: правила Положения", () => {
   it("учебный год и сгорание 31 августа", () => {
     expect(academicYear(NOW)).toBe(2026);
@@ -76,7 +80,8 @@ describe("ВИШБанк: правила Положения", () => {
 
   it("заявка — не позже 14 дней после события и не на будущее (п. 3.5)", () => {
     expect(claimDateProblem("2026-11-25", NOW)).toBeNull();
-    expect(claimDateProblem("2026-11-15", NOW)).toMatch(/14 дней/);
+    expect(claimDateProblem("2026-11-10", NOW)).toBeNull(); // 24 дня: по Положению 2026 срок 30 дней
+    expect(claimDateProblem("2026-11-01", NOW)).toMatch(/30 дней/);
     expect(claimDateProblem("2026-12-10", NOW)).toMatch(/ещё не прошло/);
     expect(claimDateProblem("вчера", NOW)).toMatch(/дату/);
   });
@@ -136,7 +141,7 @@ describe("ВИШБанк: путь студента", () => {
     const m = store.memberByUser(500)!;
     expect(m.fio).toBe("Сидоров Пётр");
     store.setStaff(600, 2);
-    const c = bank.claim({ uid: 500 }, { title: "Олимпиада по физике", date: "2026-12-01", category: "study", level: "city" }) as { id: number; points: number };
+    const c = bank.claim({ uid: 500 }, { title: "Олимпиада по физике", date: "2026-12-01", category: "study", level: "city", proof: "https://vk.com/wall-1_2" }) as { id: number; points: number };
     expect(c.points).toBe(3);
     expect(sent.at(-1)).toMatchObject({ uid: 600 });
     // оргкомитет 3 курса чужую заявку не видит
@@ -181,12 +186,105 @@ describe("ВИШБанк: путь студента", () => {
     expect((bank.state({ uid: 500 }) as { me: { balance: number; rating: number } }).me).toMatchObject({ balance: 0, rating: 0 });
   });
 
-  it("штраф не уводит рейтинг ниже нуля", () => {
-    const { bank, store } = setup();
-    bank.importRows("Иванов Иван Иванович;12-25;3;1", 1, find);
+  it("штраф: до половины баллов за месяц, раз в семестр, не обнуляет (п. 3.12)", () => {
+    // created_at в журнале пишется по системным часам — двигаем и их.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const { bank, store, setNow: setBankNow } = setup();
+    const setNow = (t: number) => {
+      vi.setSystemTime(t);
+      setBankNow(t);
+    };
+    bank.importRows("Иванов Иван Иванович;12-25;20;20", 1, find);
     const m = store.allMembers()[0]!;
-    expect(bank.award({ uid: 1 }, { member: m.id, points: -5, title: "Нарушение п. 3.11" })).toMatchObject({ points: -3 });
-    expect(store.totals(m.id, 2026)).toEqual({ balance: 0, rating: 0 });
+    // в декабре ещё ничего не начисляли — штрафовать не из чего (перенос из таблицы не считается)
+    expect(() => bank.award({ uid: 1 }, { member: m.id, points: -5, title: "Нарушение" })).toThrow(/половины/);
+    bank.award({ uid: 1 }, { member: m.id, points: 7, category: "social", title: "Помощь на дне открытых дверей" });
+    expect(bank.award({ uid: 1 }, { member: m.id, points: -10, title: "Нарушение распорядка" })).toMatchObject({ points: -3 });
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 24, rating: 24 });
+    // второй штраф в том же семестре — нельзя, даже в январе
+    setNow(Date.UTC(2027, 0, 20, 9));
+    bank.award({ uid: 1 }, { member: m.id, points: 4, category: "social", title: "Хелпер" });
+    expect(() => bank.award({ uid: 1 }, { member: m.id, points: -1, title: "Опоздание" })).toThrow(/раза в семестр/);
+    // весной — снова можно
+    setNow(Date.UTC(2027, 1, 10, 9));
+    bank.award({ uid: 1 }, { member: m.id, points: 2, category: "social", title: "Хелпер" });
+    expect(bank.award({ uid: 1 }, { member: m.id, points: -5, title: "Нарушение" })).toMatchObject({ points: -1 });
+  });
+});
+
+describe("ВИШБанк: Положение 2026", () => {
+  function student() {
+    const s = setup();
+    s.user(500, "виш-12-25");
+    s.bank.linkNew({ uid: 500 }, "Сидоров Пётр");
+    s.store.setStaff(600, 2);
+    return { ...s, m: s.store.memberByUser(500)! };
+  }
+
+  it("заявка без подтверждения не уходит; вид деятельности с вилкой — число ставит оргкомитет", () => {
+    const { bank, store, m } = student();
+    const base = { title: "Монтаж ролика для канала ВИШ", date: "2026-11-20", category: "creative" };
+    expect(() => bank.claim({ uid: 500 }, { ...base, level: "creative" })).toThrow(/подтверждение/);
+    // системную работу и командное подать нельзя — начисляет оргкомитет
+    expect(() => bank.claim({ uid: 500 }, { ...base, level: "system", proof: "https://t.me/vish_chuvsu/1" })).toThrow(/за что баллы/);
+    // «Мероприятие ВИШ» — только для начислений оргкомитета
+    expect(() => bank.claim({ uid: 500 }, { ...base, category: "vish", level: "creative", proof: "https://t.me/vish_chuvsu/1" })).toThrow(/направление/);
+    const c = bank.claim({ uid: 500 }, { ...base, level: "creative", proof: "https://t.me/vish_chuvsu/1" }) as { id: number; points: number; max: number };
+    expect(c).toMatchObject({ points: 1, max: 2 });
+    const sc = (bank.staffState({ uid: 600 }) as { claims: Array<{ proof: string; max: number }> }).claims[0]!;
+    expect(sc).toMatchObject({ proof: "https://t.me/vish_chuvsu/1", max: 2 });
+    expect(() => bank.approveClaim({ uid: 600 }, c.id, 3)).toThrow(/от 1 до 2/);
+    expect(bank.approveClaim({ uid: 600 }, c.id, 2)).toMatchObject({ points: 2 });
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 2, rating: 2 });
+  });
+
+  it("члены оргкомитета в премии не участвуют (п. 1.5.1)", () => {
+    const { bank, store, user, m } = student();
+    bank.award({ uid: 1 }, { member: m.id, points: 3, category: "social", title: "Помощь" });
+    // староста курса из оргкомитета со своей картой
+    user(601, "виш-14-25");
+    bank.linkNew({ uid: 601 }, "Орлова Анна");
+    const org = store.memberByUser(601)!;
+    bank.award({ uid: 1 }, { member: org.id, points: 9, category: "social", title: "До оргкомитета" });
+    store.setStaff(601, 2);
+    expect(() => bank.claim({ uid: 601 }, { title: "Олимпиада", date: "2026-12-01", category: "study", level: "city", proof: "https://x.ru/1" })).toThrow(/оргкомитета/);
+    expect(() => bank.award({ uid: 1 }, { member: org.id, points: 2, category: "social", title: "Помощь" })).toThrow(/оргкомитета/);
+    // в чужом рейтинге его нет, а себя он видит
+    const st = bank.state({ uid: 500 }) as { rating: { all: { top: Array<{ rating: number }> } } };
+    expect(st.rating.all.top.map((x) => x.rating)).toEqual([3]);
+    expect((bank.state({ uid: 601 }) as { me: { organizer: boolean } }).me.organizer).toBe(true);
+  });
+
+  it("командное: +1 каждому в группе, кроме оргкомитета", () => {
+    const { bank, store, user, m, sent } = student();
+    bank.importRows("Козлов Олег;12-25;0;0\nЛебедева Ира;14-25;0;0", 1, find);
+    user(602, "виш-12-25");
+    bank.linkNew({ uid: 602 }, "Морозов Илья");
+    store.setStaff(602, 0);
+    expect(() => bank.awardGroup({ uid: 600 }, { group: "виш-11-24", title: "Опрос" })).toThrow(/не найдена/);
+    expect(bank.awardGroup({ uid: 600 }, { group: "виш-12-25", title: "Вся группа прошла опрос" })).toMatchObject({ count: 2, points: 1 });
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 1, rating: 1 });
+    expect(store.totals(store.memberByUser(602)!.id, 2026)).toEqual({ balance: 0, rating: 0 });
+    expect(sent.at(-1)).toMatchObject({ uid: 500, html: expect.stringContaining("всей группе") });
+  });
+
+  it("уровни и номинации по Положению 2026", () => {
+    const { bank } = student();
+    const st = bank.state({ uid: 500 }) as { levels: Array<{ id: string; title: string; label: string }>; nominations: unknown[]; categories: Array<{ id: string }> };
+    expect(st.levels.find((l) => l.id === "chuvsu")).toMatchObject({ title: "Университетский", label: "+2" });
+    expect(st.levels.find((l) => l.id === "system")).toMatchObject({ label: "+2–5" });
+    expect(st.nominations).toHaveLength(7);
+    expect(st.categories.map((c) => c.id)).toEqual(["study", "science", "social", "sport", "creative"]);
+  });
+
+  it("выдача мерча напоминает про фото и #вишенка_виш", () => {
+    const { bank, store, m } = student();
+    bank.confirmLink({ uid: 1 }, m.id, true);
+    bank.award({ uid: 1 }, { member: m.id, points: 5, category: "social", title: "Помощь" });
+    const pen = store.upsertItem("Ручка", 3, 1, "pen");
+    const o = bank.order({ uid: 500 }, pen.id) as { order: { code: string } };
+    expect(bank.issue({ uid: 600 }, o.order.code)).toMatchObject({ reminder: expect.stringContaining("#вишенка_виш") });
   });
 });
 
@@ -325,7 +423,7 @@ describe("ВИШБанк: колокольчик", () => {
     const m = store.allMembers()[0]!;
     bank.link({ uid: 42 }, m.id);
     bank.confirmLink({ uid: 1 }, m.id, true);
-    const c = bank.claim({ uid: 42 }, { title: "Хакатон", date: "2026-12-03", category: "vish", level: "chuvsu" }) as { id: number };
+    const c = bank.claim({ uid: 42 }, { title: "Хакатон", date: "2026-12-03", category: "science", level: "chuvsu", proof: "подтвердит организатор Петров" }) as { id: number };
     bank.rejectClaim({ uid: 1 }, c.id, "нет оригинала");
     store.upsertItem("Блокнот", 4, 5, "notebook");
     const o = bank.order({ uid: 42 }, store.items()[0]!.id) as { order: { code: string } };

@@ -43,7 +43,7 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
         case "staff":
           return bank.staffState(v);
         case "approve":
-          return bank.approveClaim(v, id);
+          return bank.approveClaim(v, id, body.points);
         case "reject":
           return bank.rejectClaim(v, id, body.reason);
         case "confirmLink":
@@ -56,6 +56,8 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
           return bank.staffFind(v, String(body.q ?? ""));
         case "award":
           return bank.award(v, body);
+        case "awardGroup":
+          return bank.awardGroup(v, body);
         default:
           throw new VbError("Неизвестное действие.");
       }
