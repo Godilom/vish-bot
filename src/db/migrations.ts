@@ -766,4 +766,9 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE vb_claims ADD COLUMN proof TEXT;`,
   // 168: ВИШБанк — отпечаток строки журнала (хэш-цепочка: SHA-256 от прошлого отпечатка и полей строки).
   `ALTER TABLE vb_ops ADD COLUMN hash TEXT;`,
+  // 169: ВИШБанк — карта, заведённая самим человеком («Меня нет в списке»): при отказе удаляется,
+  // до подтверждения не попадает в рейтинг и командные начисления.
+  // Ключи повтора: двойной тап по «Провести» в оргкомитете не начисляет дважды.
+  `ALTER TABLE vb_members ADD COLUMN self_made INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE vb_nonces (key TEXT PRIMARY KEY, created_at TEXT NOT NULL);`,
 ];

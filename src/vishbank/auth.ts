@@ -24,10 +24,11 @@ export interface VbAuthDeps {
    * в Telegram — по нику, в МАКС — по id или нику из третьей колонки.
    * Нашёлся — счёт привязывается сам, без поиска себя и подтверждения.
    */
-  whoIs?: (platform: VbPlatform, user: { id: number; username?: string | null }) => string | null;
+  whoIs?: (platform: VbPlatform, user: { id: number; username?: string | null }) => string | { fio: string; byId: boolean } | null;
 }
 
-export type VbAuth = { ok: true; uid: number; platform: VbPlatform; fio: string | null } | { ok: false; status: number; error: string };
+/** fioById — найден по неизменному id, а не по нику (ник в Telegram можно сменить и занять чужой). */
+export type VbAuth = { ok: true; uid: number; platform: VbPlatform; fio: string | null; fioById?: boolean } | { ok: false; status: number; error: string };
 
 export function authVb(deps: VbAuthDeps, initData: string, platform: string, now = Date.now()): VbAuth {
   const p: VbPlatform = platform === "max" ? "max" : "tg";
@@ -35,9 +36,11 @@ export function authVb(deps: VbAuthDeps, initData: string, platform: string, now
   if (!token) return { ok: false, status: 404, error: p === "max" ? "ВИШБанк в МАКС не включён" : "ВИШБанк не включён" };
   const check = verifyInitData(initData, token, now, VB_AUTH_MAX_AGE_SEC);
   if (!check.ok || !check.user) return { ok: false, status: 401, error: check.reason === "stale" ? "Сессия устарела — закрой и открой ВИШБанк заново." : "Открой ВИШБанк из бота." };
-  const fio = deps.whoIs?.(p, { id: check.user.id, username: check.user.username ?? null }) ?? null;
-  if (p === "tg") return { ok: true, uid: check.user.id, platform: p, fio };
+  const who = deps.whoIs?.(p, { id: check.user.id, username: check.user.username ?? null }) ?? null;
+  const fio = typeof who === "string" ? who : (who?.fio ?? null);
+  const byId = typeof who === "object" && who !== null ? { fioById: who.byId } : {};
+  if (p === "tg") return { ok: true, uid: check.user.id, platform: p, fio, ...byId };
   const uid = deps.maxUid(check.user.id);
   if (uid == null) return { ok: false, status: 403, error: "Сначала напиши боту в МАКС /start, потом открой ВИШБанк." };
-  return { ok: true, uid, platform: p, fio };
+  return { ok: true, uid, platform: p, fio, ...byId };
 }

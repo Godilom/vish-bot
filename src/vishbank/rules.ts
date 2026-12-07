@@ -170,7 +170,13 @@ export function vishenok(n: number): string {
 
 /** ФИО из ввода: 2–4 слова из букв и дефисов, каждое с заглавной. */
 export function cleanFio(raw: string): string | null {
-  const words = raw.replace(/[^\p{L}\s-]/gu, " ").split(/\s+/).filter(Boolean);
+  // Дефис — только внутри слова («Петров-Водкин»), слово без букв («-») не слово.
+  const words = raw
+    .replace(/[^\p{L}\s-]/gu, " ")
+    .split(/\s+/)
+    .map((w) => w.replace(/^-+|-+$/g, "").replace(/-{2,}/g, "-"))
+    .filter((w) => /\p{L}/u.test(w));
   if (words.length < 2 || words.length > 4 || words.some((w) => w.length > 40)) return null;
-  return words.map((w) => w[0]!.toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+  const cap = (part: string) => part[0]!.toUpperCase() + part.slice(1).toLowerCase();
+  return words.map((w) => w.split("-").map(cap).join("-")).join(" ");
 }

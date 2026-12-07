@@ -256,8 +256,9 @@ describe("ВИШБанк: Положение 2026", () => {
     expect((bank.state({ uid: 601 }) as { me: { organizer: boolean } }).me.organizer).toBe(true);
   });
 
-  it("командное: +1 каждому в группе, кроме оргкомитета", () => {
+  it("командное: +1 каждому в группе, кроме оргкомитета и неподтверждённых самодельных карт", () => {
     const { bank, store, user, m, sent } = student();
+    bank.confirmLink({ uid: 1 }, m.id, true);
     bank.importRows("Козлов Олег;12-25;0;0\nЛебедева Ира;14-25;0;0", 1, find);
     user(602, "виш-12-25");
     bank.linkNew({ uid: 602 }, "Морозов Илья");
@@ -379,7 +380,7 @@ describe("ВИШБанк: вход по общей базе людей (реше
     const { KnownPeople, normalizeMax } = await import("../src/students/known.js");
     const dir = mkdtempSync(join(tmpdir(), "vb-known-"));
     const file = join(dir, "known.csv");
-    writeFileSync(file, "ФИО;Телеграм;МАКС\nИванов Иван Иванович;ivan_tg;123456789\nПетрова Анна Сергеевна;;https://max.ru/anna.p\nСидоров Пётр Петрович;sidor_tg\nДвойник Один Раз;;555\nДвойник Два Раза;;555\n", "utf8");
+    writeFileSync(file, "ФИО;Телеграм;МАКС\nИванов Иван Иванович;ivan_tg;123456789\nПетрова Анна Сергеевна;;https://max.ru/anna.p\nСидоров Пётр Петрович;sidor_tg\nКузнецова Ольга Игоревна;987654321\nДвойник Один Раз;;555\nДвойник Два Раза;;555\n", "utf8");
     const known = new KnownPeople(file);
     expect(known.byUsername("ivan_tg")?.name).toBe("Иванов Иван Иванович");
     expect(known.byMax(123456789)?.name).toBe("Иванов Иван Иванович");
@@ -387,19 +388,24 @@ describe("ВИШБанк: вход по общей базе людей (реше
     expect(known.byMax(555)).toBeNull();
     expect(known.byMax(42, null)).toBeNull();
     expect(normalizeMax("абв")).toBeNull();
+    // Telegram: id во второй колонке — надёжно, ник — только «нашёлся»
+    expect(known.byTelegram(987654321, "any")).toMatchObject({ person: { name: "Кузнецова Ольга Игоревна" }, byId: true });
+    expect(known.byTelegram(1, "ivan_tg")).toMatchObject({ person: { name: "Иванов Иван Иванович" }, byId: false });
+    expect(known.byMaxWho(123456789)).toMatchObject({ byId: true });
+    expect(known.byMaxWho(1, "anna.p")).toMatchObject({ byId: false });
   });
 
-  it("человек из базы получает подтверждённую карту сразу; без группы в боте — группа из списка студентов", () => {
+  it("человек из базы по id получает подтверждённую карту сразу; без группы в боте — группа из списка студентов", () => {
     const { bank, user, store } = setup({ groupOfFio: (fio) => (fio.startsWith("Петрова") ? "виш-14-25" : null) });
     bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, find);
     user(42, "виш-12-25");
-    const s = bank.state({ uid: 42, fio: "иванов иван иванович" }) as { me: { linkState: string; balance: number } };
+    const s = bank.state({ uid: 42, fio: "иванов иван иванович", fioById: true }) as { me: { linkState: string; balance: number } };
     expect(s.me).toMatchObject({ linkState: "confirmed", balance: 10 });
     // Нет в таблице премии и группы в боте нет — новый счёт в группе из списка студентов.
-    const p = bank.state({ uid: 43, fio: "Петрова Анна Сергеевна" }) as { me: { linkState: string; group: string; balance: number } };
+    const p = bank.state({ uid: 43, fio: "Петрова Анна Сергеевна", fioById: true }) as { me: { linkState: string; group: string; balance: number } };
     expect(p.me).toMatchObject({ linkState: "confirmed", group: "ВИШ-14-25", balance: 0 });
     // Чужую строку не забирает: тот же человек с другого аккаунта — обычный первый вход.
-    const other = bank.state({ uid: 44, fio: "Иванов Иван Иванович" }) as { me: unknown };
+    const other = bank.state({ uid: 44, fio: "Иванов Иван Иванович", fioById: true }) as { me: unknown };
     expect(other.me).toBeNull();
     // Без ФИО из базы — как раньше, поиск себя.
     expect((bank.state({ uid: 45 }) as { me: unknown }).me).toBeNull();
@@ -548,5 +554,164 @@ describe("ВИШБанк: хэш-цепочка журнала (решение 1
     db.prepare("UPDATE vb_ops SET hash = NULL WHERE id = 2").run();
     new VbStore(db);
     expect(bank.auditReport().problems.map((p) => p.text).join("\n")).toMatch(/Строка 2 без отпечатка/);
+  });
+});
+
+describe("ВИШБанк: исправления по ревью (решение 169)", () => {
+  it("по нику из базы карта только находится и ждёт оргкомитет; по id — подтверждается; владелец по id забирает чужую ждущую", () => {
+    const { bank, user, store, sent } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, find);
+    user(42, "виш-12-25");
+    store.setStaff(600, 2);
+    // кто-то занял освободившийся ник
+    const s = bank.state({ uid: 42, fio: "Иванов Иван Иванович", fioById: false }) as { me: { linkState: string } };
+    expect(s.me.linkState).toBe("pending");
+    expect(sent.at(-1)).toMatchObject({ uid: 600, html: expect.stringContaining("по нику") });
+    // настоящий владелец найден по id — забирает карту сразу
+    user(43, "виш-12-25");
+    const own = bank.state({ uid: 43, fio: "Иванов Иван Иванович", fioById: true }) as { me: { linkState: string } };
+    expect(own.me.linkState).toBe("confirmed");
+    expect(store.memberByUser(42)).toBeNull();
+    // а подтверждённую по id карту ник уже не заберёт
+    expect((bank.state({ uid: 44, fio: "Иванов Иван Иванович", fioById: false }) as { me: unknown }).me).toBeNull();
+  });
+
+  it("оргкомитет видит аккаунт; «Не он» удаляет самодельную карту; такие карты не в рейтинге и не в командных", () => {
+    const { bank, user, store } = setup({ account: (uid) => `Telegram id ${uid} · @fake` });
+    store.setStaff(600, 2);
+    user(500, "виш-12-25");
+    bank.linkNew({ uid: 500 }, "Мёртвая Душа");
+    const links = (bank.staffState({ uid: 600 }) as { links: Array<{ id: number; account: string; selfMade: boolean }> }).links;
+    expect(links[0]).toMatchObject({ account: "Telegram id 500 · @fake", selfMade: true });
+    // до подтверждения — без командных баллов
+    expect(() => bank.awardGroup({ uid: 600 }, { group: "виш-12-25", title: "Опрос" })).toThrow(/никого нет/);
+    bank.confirmLink({ uid: 600 }, links[0]!.id, false);
+    expect(store.allMembers()).toHaveLength(0);
+    // строка из таблицы при «Не он» остаётся
+    bank.importRows("Иванов Иван Иванович;12-25;3;3", 1, find);
+    const iv = store.allMembers()[0]!;
+    bank.link({ uid: 500 }, iv.id);
+    bank.confirmLink({ uid: 600 }, iv.id, false);
+    expect(store.member(iv.id)).toMatchObject({ userId: null, linkState: "none" });
+  });
+
+  it("исправление снимает ошибочное начисление целиком, это не штраф и не трогает лимит п. 3.12", () => {
+    const { bank, store, sent } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;100;100", 1, find); // опечатка: надо было 10
+    const m = store.allMembers()[0]!;
+    bank.award({ uid: 1 }, { member: m.id, points: 4, category: "social", title: "Не тому" });
+    const ops = (bank.staffOps({ uid: 1 }, m.id) as { ops: Array<{ id: number; left: number; points: number }> }).ops;
+    expect(ops.map((o) => o.points)).toEqual([4, 100]);
+    expect(bank.fix({ uid: 1 }, { op: ops[0]!.id, title: "начислили не тому" })).toMatchObject({ amount: 4 });
+    expect(bank.fix({ uid: 1 }, { op: ops[1]!.id, amount: 90, title: "опечатка в таблице: 10, а не 100" })).toMatchObject({ amount: 90 });
+    expect(() => bank.fix({ uid: 1 }, { op: ops[1]!.id, amount: 11, title: "ещё" })).toThrow(/от 1 до 10/);
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 10, rating: 10 });
+    expect(store.allOps().filter((o) => o.kind === "fix").map((o) => o.rating)).toEqual([-4, -90]);
+    expect(sent).toEqual([]); // карта не привязана — писать некому
+    // штраф по-прежнему доступен — исправления лимит не тратят
+    bank.award({ uid: 1 }, { member: m.id, points: 4, category: "social", title: "Помощь" });
+    expect(bank.award({ uid: 1 }, { member: m.id, points: -2, title: "Нарушение" })).toMatchObject({ points: -2 });
+    expect(bank.auditReport()).toMatchObject({ ok: true });
+  });
+
+  it("штраф не обходится отменой брони: недосписанное удерживается из возврата", () => {
+    const { bank, store, user } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;0;0", 1, find);
+    const m = store.allMembers()[0]!;
+    user(500, "виш-12-25");
+    bank.link({ uid: 500 }, m.id);
+    bank.confirmLink({ uid: 1 }, m.id, true);
+    bank.award({ uid: 1 }, { member: m.id, points: 10, category: "social", title: "Помощь" });
+    const item = store.upsertItem("Кружка", 10, 1, "mug");
+    const o = bank.order({ uid: 500 }, item.id) as { order: { id: number } };
+    expect(bank.award({ uid: 1 }, { member: m.id, points: -5, title: "Нарушение" })).toMatchObject({ points: -5 });
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 0, rating: 5 });
+    expect(bank.cancelOrder({ uid: 500 }, o.order.id)).toMatchObject({ returned: 5, held: 5 });
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 5, rating: 5 });
+    expect(bank.auditReport()).toMatchObject({ ok: true });
+  });
+
+  it("член оргкомитета не меняет мерч и не переводит; его нет и в своём рейтинге", () => {
+    const { bank, store, user } = setup({ transfers: true });
+    bank.importRows("Иванов Иван Иванович;12-25;14;12\nПетрова Анна;14-25;5;5", 1, find);
+    const [a, b] = store.allMembers();
+    user(500, "виш-12-25");
+    user(501, "виш-14-25");
+    bank.link({ uid: 500 }, a!.id);
+    bank.confirmLink({ uid: 1 }, a!.id, true);
+    bank.link({ uid: 501 }, b!.id);
+    bank.confirmLink({ uid: 1 }, b!.id, true);
+    store.setStaff(500, 2);
+    const item = store.upsertItem("Ручка", 3, 5, "pen");
+    expect(() => bank.order({ uid: 500 }, item.id)).toThrow(/оргкомитета/);
+    expect(() => bank.transfer({ uid: 500 }, { to: b!.id, amount: 1 })).toThrow(/оргкомитета/);
+    expect(() => bank.transfer({ uid: 501 }, { to: a!.id, amount: 1 })).toThrow(/не найден/);
+    const st = bank.state({ uid: 500 }) as { rating: { course: { place: number; top: Array<{ me: boolean }> } } };
+    expect(st.rating.course.place).toBe(0);
+    expect(st.rating.course.top.some((x) => x.me)).toBe(false);
+  });
+
+  it("августовское событие, одобренное в сентябре, — в прошлый учебный год", () => {
+    const { bank, store, user, setNow } = setup();
+    setNow(Date.UTC(2027, 8, 10, 9));
+    user(500, "виш-12-25");
+    bank.linkNew({ uid: 500 }, "Сидоров Пётр");
+    const m = store.memberByUser(500)!;
+    const c = bank.claim({ uid: 500 }, { title: "Летняя школа", date: "2027-08-25", category: "science", level: "region", proof: "https://x.ru/s" }) as { id: number };
+    bank.approveClaim({ uid: 1 }, c.id);
+    expect(store.totals(m.id, 2026)).toEqual({ balance: 4, rating: 4 });
+    expect(store.totals(m.id, 2027)).toEqual({ balance: 0, rating: 0 });
+  });
+
+  it("одобрение с другим уровнем; повтор заявки не проходит", () => {
+    const { bank, store, user } = setup();
+    user(500, "виш-12-25");
+    bank.linkNew({ uid: 500 }, "Сидоров Пётр");
+    const body = { title: "Олимпиада", date: "2026-12-01", category: "study", level: "region", proof: "vk.com/wall-1_5" };
+    const c = bank.claim({ uid: 500 }, body) as { id: number };
+    expect(() => bank.claim({ uid: 500 }, { ...body, title: "Олимпиада ещё раз" })).toThrow(/уже ждёт/);
+    expect(() => bank.claim({ uid: 500 }, { ...body, date: "2026-12-02", level: "city" })).toThrow(/уже ждёт/); // та же ссылка
+    bank.approveClaim({ uid: 1 }, c.id, undefined, "city");
+    expect(store.totals(store.memberByUser(500)!.id, 2026)).toEqual({ balance: 3, rating: 3 });
+    expect(() => bank.claim({ uid: 500 }, body)).toThrow(/уже начислили/);
+  });
+
+  it("выдача: сначала кто и что по коду; ключ повтора не даёт начислить дважды", () => {
+    const { bank, store, user } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, find);
+    const m = store.allMembers()[0]!;
+    user(500, "виш-12-25");
+    bank.link({ uid: 500 }, m.id);
+    bank.confirmLink({ uid: 1 }, m.id, true);
+    const item = store.upsertItem("Ручка", 3, 5, "pen");
+    const o = bank.order({ uid: 500 }, item.id) as { order: { id: number; code: string } };
+    expect(bank.issuePeek({ uid: 1 }, o.order.code)).toMatchObject({ id: o.order.id, who: "Иванов Иван Иванович", title: "Ручка" });
+    expect(() => bank.issue({ uid: 1 }, o.order.code, o.order.id + 1)).toThrow(/проверь/);
+    expect(bank.issue({ uid: 1 }, o.order.code, o.order.id)).toMatchObject({ ok: true });
+    bank.award({ uid: 1 }, { member: m.id, points: 2, category: "social", title: "Помощь", nonce: "tap12345678" });
+    expect(() => bank.award({ uid: 1 }, { member: m.id, points: 2, category: "social", title: "Помощь", nonce: "tap12345678" })).toThrow(/уже проведено/);
+    expect(store.totals(m.id, 2026).rating).toBe(16);
+  });
+
+  it("бублик и «обменяно» считаются по всему году, а не по последним 100 строкам", () => {
+    const { bank, store, user } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;0;0", 1, find);
+    const m = store.allMembers()[0]!;
+    user(500, "виш-12-25");
+    bank.link({ uid: 500 }, m.id);
+    bank.confirmLink({ uid: 1 }, m.id, true);
+    for (let i = 0; i < 120; i++) store.addOp({ memberId: m.id, year: 2026, kind: "earn", balance: 1, rating: 1, category: "study", title: "x", actorId: 1 });
+    const st = bank.state({ uid: 500 }) as { breakdown: Record<string, number>; spent: number; me: { rating: number } };
+    expect(st.breakdown.study).toBe(120);
+    expect(st.me.rating).toBe(120);
+    expect(st.spent).toBe(0);
+  });
+
+  it("ФИО: двойная фамилия с заглавной, «- -» — не ФИО; id в API — только целое", () => {
+    expect(cleanFio("петров-водкин кузьма")).toBe("Петров-Водкин Кузьма");
+    expect(cleanFio("- -")).toBeNull();
+    const { bank } = setup();
+    const auth = { tgToken: TG, maxUid: () => null };
+    expect(vbApi(bank, auth, { initData: sign(TG, 1), op: "approve", id: true }, NOW)).toMatchObject({ status: 400, json: { error: expect.stringMatching(/обнови/) } });
   });
 });
