@@ -668,13 +668,36 @@ section{margin-top:20px}
     var err = h("div", { cls: "err" });
     var body = h("div");
     if (!st.data) { api("staff").then(function (d) { st.data = d; render(); }).catch(function (e) { err.textContent = e.message; }); body.appendChild(h("div", { cls: "empty" }, "Загружаю…")); }
-    else body.appendChild(({ claims: staffClaims, links: staffLinks, issue: staffIssue, award: staffAward })[st.tab](err));
+    else body.appendChild(({ claims: staffClaims, links: staffLinks, issue: staffIssue, award: staffAward, audit: staffAudit })[st.tab](err));
     function refresh() { st.data = null; render(); }
     staffScreen.refresh = refresh;
     var d = st.data || { claims: [], links: [], orders: [], scope: 0 };
     return h("div", { cls: "screen on" }, bar("Оргкомитет премии" + (d.scope ? " · " + d.scope + " курс" : "")),
       h("div", { cls: "seg" }, [["claims", "Заявки · " + d.claims.length], ["links", "Карты · " + d.links.length], ["issue", "Выдача · " + d.orders.length], ["award", "Начислить"]].map(function (x) { return h("button", { cls: st.tab === x[0] ? "on" : "", style: "font-size:12.5px", onclick: function () { st.tab = x[0]; render(); } }, x[1]); })),
-      err, body);
+      err, body,
+      d.scope === 0 && st.tab !== "audit" ? h("button", { cls: "rowlink", onclick: function () { st.tab = "audit"; st.audit = null; render(); } }, h("span", { text: "Аудит: сверка журнала" }), icon("chevron")) : null);
+  }
+  function staffAudit(err) {
+    if (!st.audit) { api("audit").then(function (r) { st.audit = r; render(); }).catch(function (e) { err.textContent = e.message; }); return h("div", { cls: "empty" }, "Сверяю журнал…"); }
+    var a = st.audit, s = a.stats;
+    var errors = a.problems.filter(function (p) { return p.level === "error"; });
+    var warns = a.problems.filter(function (p) { return p.level !== "error"; });
+    return h("div", null,
+      h("div", { cls: "box", style: "margin-top:12px;background:" + (a.ok ? "var(--leaf100)" : "var(--c100)") },
+        h("b", { style: "font-size:17px;color:" + (a.ok ? "var(--leaf)" : "var(--c700)"), text: a.ok ? "Всё сходится" : "Расхождений: " + errors.length }),
+        h("p", { cls: "note", style: "margin:6px 0 0", text: "Каждое начисление сверено с заявкой, обмен — с заказом, перевод — с парной строкой; балансы не ниже нуля; никто не начислил сам себе." })),
+      h("section", null, h("div", { cls: "rows" },
+        h("div", null, h("span", { text: "Строк журнала" }), h("span", { text: String(s.ops) })),
+        h("div", null, h("span", { text: "Начислено" }), h("span", { text: "+" + s.earned })),
+        h("div", null, h("span", { text: "Штрафы" }), h("span", { text: s.penalties ? "−" + s.penalties : "0" })),
+        h("div", null, h("span", { text: "Обмены / возвраты" }), h("span", { text: (s.spent ? "−" + s.spent : "0") + " / " + (s.refunded ? "+" + s.refunded : "0") })),
+        h("div", null, h("span", { text: "Переводы" }), h("span", { text: String(s.transferred) })))),
+      a.problems.length ? h("section", null, h("h2", { text: "Что не сходится" }), h("div", { cls: "list" }, errors.concat(warns).map(function (p) {
+        return h("div", { cls: "li" }, h("span", { cls: "dot" }, icon(p.level === "error" ? "alert" : "eye")), h("span", { cls: "tx" }, h("span", { cls: "t", style: "white-space:normal", text: p.text })));
+      }))) : null,
+      h("section", null, h("button", { cls: "btn", onclick: function () { act("auditSend", {}, "Журнал и итоги отправлены в бот"); } }, "Прислать журнал в бот · CSV")),
+      h("p", { cls: "note", text: "Придут два файла: журнал всех операций и итоги по картам за этот учебный год. Итог карты = сумма её строк журнала — можно пересчитать в таблице." }),
+      h("section", null, h("button", { cls: "btn ghost", onclick: function () { st.tab = "claims"; render(); } }, "Назад к заявкам")));
   }
   function act(op, data, okMsg) {
     return api(op, data).then(function (r) { haptic("success"); if (okMsg) toast(okMsg); st.data = null; S && reload(); return r; }).catch(function (e) { haptic("error"); toast(e.message); });

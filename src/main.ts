@@ -1,4 +1,5 @@
 import { run } from "@grammyjs/runner";
+import { InputFile } from "grammy";
 import { loadConfig, loadDotEnv } from "./config.js";
 import { logger } from "./logger.js";
 import { openDatabase } from "./db/index.js";
@@ -166,6 +167,13 @@ async function main(): Promise<void> {
       const api = vbDeps?.mainApi;
       if (!api || !vbDeps) return;
       void api.sendMessage(uid, html, { parse_mode: "HTML", reply_markup: vbOpenKeyboard(vbDeps) }).catch((err: unknown) => logger.debug({ err: String(err).slice(0, 120) }, "вишбанк: уведомление не доставлено"));
+    },
+    sendFiles: (uid, files, caption) => {
+      const api = vbDeps?.mainApi;
+      if (!api) return;
+      void (async () => {
+        for (const [i, f] of files.entries()) await api.sendDocument(uid, new InputFile(Buffer.from(f.body, "utf8"), f.name), i === files.length - 1 ? { caption } : {});
+      })().catch((err: unknown) => logger.warn({ err: String(err).slice(0, 120) }, "вишбанк: файлы аудита не доставлены"));
     },
   });
   const deps: Deps = { config, repo, service, renderer, ask, teachers, webinars, students, known, teacherRegistry, chat, personal, news: null, http: null, inline: false, botUsername: null, pending: new Map(), startedAt: new Date(), max, vishbank };

@@ -435,3 +435,74 @@ describe("ВИШБанк: колокольчик", () => {
     expect((bank.state({ uid: 42 }) as { unseen: number }).unseen).toBe(0);
   });
 });
+
+describe("ВИШБанк: аудит (решение 168)", () => {
+  function busy() {
+    const s = setup({ transfers: true });
+    s.bank.importRows("Иванов Иван Иванович;12-25;14;12\nПетрова Анна Сергеевна;14-25;5;5", 1, find);
+    const [a, b] = s.store.allMembers();
+    s.user(500, "виш-12-25");
+    s.user(501, "виш-14-25");
+    for (const [uid, m] of [[500, a!], [501, b!]] as const) {
+      s.bank.link({ uid }, m.id);
+      s.bank.confirmLink({ uid: 1 }, m.id, true);
+    }
+    const c = s.bank.claim({ uid: 500 }, { title: "Олимпиада", date: "2026-12-01", category: "study", level: "city", proof: "https://x.ru/1" }) as { id: number };
+    s.bank.approveClaim({ uid: 1 }, c.id);
+    const pen = s.store.upsertItem("Ручка", 3, 5, "pen");
+    const o1 = s.bank.order({ uid: 500 }, pen.id) as { order: { id: number; code: string } };
+    s.bank.issue({ uid: 1 }, o1.order.code);
+    const o2 = s.bank.order({ uid: 500 }, pen.id) as { order: { id: number } };
+    s.bank.cancelOrder({ uid: 500 }, o2.order.id);
+    s.bank.transfer({ uid: 500 }, { to: b!.id, amount: 2 });
+    return { ...s, a: a!, b: b! };
+  }
+  const raw = (db: ReturnType<typeof openDatabase>, memberId: number, kind: string, balance: number, rating: number, ref: string | null, actor: number | null) =>
+    db.prepare("INSERT INTO vb_ops (member_id, year, kind, balance, rating, ref, actor_id, created_at) VALUES (?, 2026, ?, ?, ?, ?, ?, ?)").run(memberId, kind, balance, rating, ref, actor, new Date().toISOString());
+
+  it("честный журнал сходится; итоги в CSV = то, что видит студент", () => {
+    const { bank, a } = busy();
+    const r = bank.auditReport();
+    expect(r.problems).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.stats).toMatchObject({ earned: 22, spent: 6, refunded: 3, transferred: 2 });
+    const [journal, totals] = bank.auditFiles();
+    expect(journal!.body.startsWith("﻿строка;")).toBe(true);
+    expect(journal!.body.split("\r\n").filter(Boolean)).toHaveLength(r.stats.ops + 1);
+    const me = (bank.state({ uid: 500 }) as { me: { balance: number; rating: number } }).me;
+    expect(totals!.body).toContain(`${a.cardNo};Иванов Иван Иванович;ВИШ-12-25;2026/2027;${me.balance};${me.rating}`);
+  });
+
+  it("находит строки, правленые мимо бота", () => {
+    const { bank, db, a, b, store } = busy();
+    raw(db, a.id, "earn", 5, 5, "claim:999", 1); // заявки нет
+    raw(db, b.id, "spend", -1, 0, null, 501); // обмен без заказа
+    raw(db, a.id, "transfer_out", -3, 0, `transfer:${a.id}:${b.id}`, 500); // ушло, не пришло
+    raw(db, b.id, "earn", 4, 4, null, 501); // сам себе
+    raw(db, b.id, "spend", -50, 0, "order:1", 501); // чужой заказ и не та цена
+    store.setStaff(501, 2);
+    const r = bank.auditReport();
+    expect(r.ok).toBe(false);
+    const text = r.problems.map((p) => p.text).join("\n");
+    expect(text).toMatch(/заявке 999, а такой заявки нет/);
+    expect(text).toMatch(/обмен без заказа/);
+    expect(text).toMatch(/никуда не пришёл/);
+    expect(text).toMatch(/начислил сам себе/);
+    expect(text).toMatch(/заказ 1 чужой/);
+    expect(text).toMatch(/Заказ 1: списаний 2/);
+    expect(text).toMatch(/ниже нуля/);
+  });
+
+  it("аудит — только оргкомитет всех курсов и админы; файлы приходят в бот", () => {
+    const files: Array<{ uid: number; names: string[]; caption: string }> = [];
+    const s = setup({ sendFiles: (uid, f, caption) => files.push({ uid, names: f.map((x) => x.name), caption }) });
+    s.store.setStaff(600, 2);
+    s.store.setStaff(601, 0);
+    expect(() => s.bank.audit({ uid: 500 })).toThrow(/оргкомитета/);
+    expect(() => s.bank.audit({ uid: 600 })).toThrow(/всех курсов/);
+    expect(s.bank.audit({ uid: 601 })).toMatchObject({ ok: true });
+    s.bank.auditSend({ uid: 1 });
+    expect(files[0]).toMatchObject({ uid: 1, caption: expect.stringContaining("всё сходится") });
+    expect(files[0]!.names).toHaveLength(2);
+  });
+});

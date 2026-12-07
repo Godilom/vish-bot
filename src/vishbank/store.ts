@@ -345,6 +345,19 @@ export class VbStore {
     return (this.db.prepare("SELECT * FROM vb_orders WHERE member_id = ? ORDER BY id DESC LIMIT ?").all(memberId, limit) as OrderRow[]).map(toOrder);
   }
 
+  // ---- для аудита: всё целиком ----
+  allOps(): Op[] {
+    return (this.db.prepare("SELECT * FROM vb_ops ORDER BY id").all() as OpRow[]).map(toOp);
+  }
+
+  allClaims(): Claim[] {
+    return (this.db.prepare("SELECT * FROM vb_claims ORDER BY id").all() as ClaimRow[]).map(toClaim);
+  }
+
+  allOrders(): Order[] {
+    return (this.db.prepare("SELECT * FROM vb_orders ORDER BY id").all() as OrderRow[]).map(toOrder);
+  }
+
   bookedOrders(): Order[] {
     return (this.db.prepare("SELECT * FROM vb_orders WHERE state = 'booked' ORDER BY id").all() as OrderRow[]).map(toOrder);
   }

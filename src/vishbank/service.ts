@@ -31,6 +31,7 @@ import {
   yearEndIso,
 } from "./rules.js";
 import type { Claim, Item, Member, Op, Order, VbStore } from "./store.js";
+import { auditLedger, ledgerCsv, totalsCsv, type AuditResult } from "./audit.js";
 
 export class VbError extends Error {}
 
@@ -51,6 +52,8 @@ export interface VbDeps {
   notify?: (userId: number, html: string) => void;
   /** Группа по ФИО из списка студентов (POISK_DB), если в боте человек группу не выбрал. */
   groupOfFio?: (fio: string) => string | null;
+  /** Файлы человеку в бот (аудит: журнал и итоги в CSV). */
+  sendFiles?: (userId: number, files: Array<{ name: string; body: string }>, caption: string) => void;
   now?: () => number;
 }
 
@@ -636,6 +639,52 @@ export class VishBank {
     return { ok: true, count: members.length, points, group: g.title };
   }
 
+  // ---------- аудит (решение 168) ----------
+
+  /** Сверка журнала с заявками, заказами и переводами; только оргкомитет всех курсов и админы. */
+  auditReport(): AuditResult & { year: number } {
+    const r = auditLedger({
+      members: this.d.store.allMembers(),
+      ops: this.d.store.allOps(),
+      claims: this.d.store.allClaims(),
+      orders: this.d.store.allOrders(),
+      canAward: (uid) => this.staffScope(uid) !== null,
+    });
+    return { ...r, year: this.year() };
+  }
+
+  /** Журнал целиком и итоги по картам за текущий год — два CSV. */
+  auditFiles(): Array<{ name: string; body: string }> {
+    const ops = this.d.store.allOps();
+    const members = this.d.store.allMembers();
+    const year = this.year();
+    const day = todayIso(this.now());
+    return [
+      { name: `vishbank-journal-${day}.csv`, body: ledgerCsv(ops, members, (k) => this.groupTitle(k)) },
+      { name: `vishbank-totals-${year}-${day}.csv`, body: totalsCsv(ops, members, year, (k) => this.groupTitle(k)) },
+    ];
+  }
+
+  private auditScope(v: Viewer): void {
+    if (this.scopeOrThrow(v) !== 0) throw new VbError("Аудит — для оргкомитета всех курсов и админов.");
+  }
+
+  audit(v: Viewer): Json {
+    this.auditScope(v);
+    const r = this.auditReport();
+    logger.info({ ok: r.ok, problems: r.problems.length, ops: r.stats.ops }, "вишбанк: аудит");
+    return { ...r };
+  }
+
+  /** Прислать журнал и итоги файлами в бот (из мини-приложения скачать файл нельзя везде одинаково). */
+  auditSend(v: Viewer): Json {
+    this.auditScope(v);
+    if (!this.d.sendFiles) throw new VbError("Отправка файлов недоступна — попроси админа: /vb_audit в боте.");
+    const r = this.auditReport();
+    this.d.sendFiles(v.uid, this.auditFiles(), auditCaption(r));
+    return { ok: true };
+  }
+
   // ---------- для бота ----------
 
   /** Баланс для строки в «🗂 Ещё»; null — карты нет. */
@@ -746,4 +795,18 @@ function claimView(c: Claim): Json {
     title: `${c.title}, ${levelOf(c.level)?.title ?? ""}`.replace(/, $/, ""),
     sub: c.state === "pending" ? "заявка · ждёт оргкомитет" : `не одобрено${c.reason ? `: ${c.reason}` : ""}`,
   };
+}
+
+/** Подпись к файлам аудита: итог сверки одной строкой и цифры. */
+export function auditCaption(r: AuditResult): string {
+  const errors = r.problems.filter((p) => p.level === "error").length;
+  const warns = r.problems.length - errors;
+  const head = r.ok ? "✅ Аудит ВИШБанка: всё сходится." : `❗ Аудит ВИШБанка: расхождений ${errors}.`;
+  const s = r.stats;
+  return [
+    head + (warns ? ` Замечаний: ${warns}.` : ""),
+    `Строк журнала: ${s.ops}, счетов: ${s.members}.`,
+    `Начислено ${s.earned}, штрафов ${s.penalties}, обменов ${s.spent}, возвратов ${s.refunded}, переводов ${s.transferred}.`,
+    "Журнал — все операции; итоги — баланс и рейтинг каждой карты за этот учебный год (сумма её строк журнала).",
+  ].join("\n");
 }

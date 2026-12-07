@@ -58,6 +58,10 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
           return bank.award(v, body);
         case "awardGroup":
           return bank.awardGroup(v, body);
+        case "audit":
+          return bank.audit(v);
+        case "auditSend":
+          return bank.auditSend(v);
         default:
           throw new VbError("Неизвестное действие.");
       }
