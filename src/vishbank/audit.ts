@@ -12,9 +12,10 @@
  *  - перевод — пара «ушло = пришло» соседними строками, рейтинг не трогает;
  *  - рейтинг меняют только начисление, перенос и штраф; у обмена и перевода он 0;
  *  - баланс и рейтинг за год не ниже нуля;
- *  - начисление и штраф провёл кто-то из оргкомитета или админ, и не самому себе.
+ *  - начисление и штраф провёл кто-то из оргкомитета или админ, и не самому себе;
+ *  - хэш-цепочка: отпечаток каждой строки сходится, номера строк идут без дыр, хвост не срезан.
  */
-import type { Claim, Member, Op, Order } from "./store.js";
+import { opHash, type Claim, type Member, type Op, type Order } from "./store.js";
 
 export type AuditLevel = "error" | "warn";
 
@@ -27,6 +28,8 @@ export interface AuditProblem {
 
 export interface AuditResult {
   ok: boolean;
+  /** Отпечаток последней строки — сверить с прошлым аудитом в чате. */
+  seal: { id: number; hash: string } | null;
   problems: AuditProblem[];
   stats: { ops: number; members: number; earned: number; penalties: number; spent: number; refunded: number; transferred: number; balance: number; rating: number };
 }
@@ -38,6 +41,8 @@ export interface AuditInput {
   orders: Order[];
   /** Может ли этот человек начислять: админ или оргкомитет сейчас. */
   canAward: (userId: number) => boolean;
+  /** Последний выданный номер строки (sqlite_sequence); 0 — неизвестно. */
+  sequence?: number;
 }
 
 const KINDS = new Set(["import", "earn", "penalty", "spend", "refund", "transfer_out", "transfer_in"]);
@@ -57,6 +62,28 @@ export function auditLedger(a: AuditInput): AuditResult {
   const totals = new Map<string, { b: number; r: number; inbound: number }>();
   const stats = { ops: a.ops.length, members: a.members.length, earned: 0, penalties: 0, spent: 0, refunded: 0, transferred: 0, balance: 0, rating: 0 };
   const card = (id: number) => members.get(id)?.cardNo ?? `счёт ${id}`;
+
+  // Хэш-цепочка: правка строки рвёт её отпечаток, удаление — номера и отпечаток следующей.
+  let prev = "";
+  let sealed = false;
+  let seal: AuditResult["seal"] = null;
+  let chainErrors = 0;
+  a.ops.forEach((o, i) => {
+    const before = a.ops[i - 1];
+    if (before && o.id !== before.id + 1) add("error", o.id, `Перед строкой ${o.id} удалены строки ${before.id + 1}–${o.id - 1}.`);
+    if (o.hash === null) {
+      if (sealed) add("error", o.id, `Строка ${o.id} без отпечатка — записана мимо бота.`);
+      return;
+    }
+    sealed = true;
+    const expect = opHash(prev, o);
+    if (o.hash !== expect && chainErrors++ < 5) add("error", o.id, `Строка ${o.id}: отпечаток не сходится — строку или одну из прошлых правили в базе руками.`);
+    prev = o.hash;
+    seal = { id: o.id, hash: o.hash };
+  });
+  const lastId = a.ops.at(-1)?.id ?? 0;
+  if (a.sequence && a.sequence > lastId) add("error", null, `Удалены последние строки журнала: ${lastId + 1}–${a.sequence}.`);
+  if (a.ops.length && a.ops[0]!.id !== 1) add("error", a.ops[0]!.id, `Удалены первые строки журнала: 1–${a.ops[0]!.id - 1}.`);
 
   a.ops.forEach((o, i) => {
     const m = members.get(o.memberId);
@@ -154,10 +181,10 @@ export function auditLedger(a: AuditInput): AuditResult {
     if (t.r < 0) add("error", null, `Карта ${c}, ${year}/${Number(year) + 1}: рейтинг ${t.r} — ниже нуля.`);
     if (t.b > t.r + t.inbound) add("error", null, `Карта ${c}, ${year}/${Number(year) + 1}: на балансе ${t.b}, а заработано ${t.r} и пришло переводами ${t.inbound}.`);
   }
-  return { ok: !problems.some((p) => p.level === "error"), problems, stats };
+  return { ok: !problems.some((p) => p.level === "error"), seal, problems, stats };
 }
 
-const CSV_HEAD = ["строка", "когда (UTC)", "учебный год", "вид", "карта", "ФИО", "группа", "баланс", "рейтинг", "направление", "за что / кому", "основание", "провёл (id)"];
+const CSV_HEAD = ["строка", "когда (UTC)", "учебный год", "вид", "карта", "ФИО", "группа", "баланс", "рейтинг", "направление", "за что / кому", "основание", "провёл (id)", "отпечаток"];
 const KIND_RU: Record<string, string> = { import: "перенос", earn: "начисление", penalty: "штраф", spend: "обмен", refund: "возврат", transfer_out: "перевод: ушло", transfer_in: "перевод: пришло" };
 
 function cell(v: unknown): string {
@@ -172,7 +199,7 @@ export function ledgerCsv(ops: Op[], members: Member[], groupTitle: (key: string
   const byId = new Map(members.map((m) => [m.id, m]));
   const rows = ops.map((o) => {
     const m = byId.get(o.memberId);
-    return [o.id, o.createdAt, `${o.year}/${o.year + 1}`, KIND_RU[o.kind] ?? o.kind, m?.cardNo ?? "", m?.fio ?? "", m ? groupTitle(m.groupKey) : "", o.balance, o.rating, o.category ?? "", o.title ?? "", o.ref ?? "", o.actorId ?? ""];
+    return [o.id, o.createdAt, `${o.year}/${o.year + 1}`, KIND_RU[o.kind] ?? o.kind, m?.cardNo ?? "", m?.fio ?? "", m ? groupTitle(m.groupKey) : "", o.balance, o.rating, o.category ?? "", o.title ?? "", o.ref ?? "", o.actorId ?? "", o.hash ?? ""];
   });
   return "﻿" + [CSV_HEAD, ...rows].map((r) => r.map(cell).join(";")).join("\r\n") + "\r\n";
 }

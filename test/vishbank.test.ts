@@ -506,3 +506,47 @@ describe("ВИШБанк: аудит (решение 168)", () => {
     expect(files[0]!.names).toHaveLength(2);
   });
 });
+
+describe("ВИШБанк: хэш-цепочка журнала (решение 168)", () => {
+  function chain() {
+    const s = setup();
+    s.bank.importRows("Иванов Иван Иванович;12-25;14;12\nПетрова Анна Сергеевна;14-25;5;5", 1, find);
+    const [a] = s.store.allMembers();
+    for (const t of ["Помощь", "Квотное", "Хелпер"]) s.bank.award({ uid: 1 }, { member: a!.id, points: 2, category: "social", title: t });
+    return { ...s, a: a! };
+  }
+
+  it("целый журнал: пломба = отпечаток последней строки и уходит в подпись", () => {
+    const { bank, store } = chain();
+    const r = bank.auditReport();
+    expect(r.ok).toBe(true);
+    expect(r.seal).toEqual(store.lastHash());
+    expect(store.allOps().every((o) => /^[0-9a-f]{64}$/.test(o.hash ?? ""))).toBe(true);
+  });
+
+  it("правка строки, удаление из середины и хвоста — видны", () => {
+    const { bank, db } = chain();
+    db.prepare("UPDATE vb_ops SET balance = 50, rating = 50 WHERE id = 3").run();
+    expect(bank.auditReport().problems.map((p) => p.text).join("\n")).toMatch(/Строка 3: отпечаток не сходится/);
+    db.prepare("UPDATE vb_ops SET balance = 2, rating = 2 WHERE id = 3").run();
+    expect(bank.auditReport().ok).toBe(true);
+    db.prepare("DELETE FROM vb_ops WHERE id = 3").run();
+    const mid = bank.auditReport().problems.map((p) => p.text).join("\n");
+    expect(mid).toMatch(/Перед строкой 4 удалены строки 3–3/);
+    expect(mid).toMatch(/Строка 4: отпечаток не сходится/);
+    db.prepare("DELETE FROM vb_ops WHERE id = 5").run();
+    expect(bank.auditReport().problems.map((p) => p.text).join("\n")).toMatch(/Удалены последние строки журнала: 5–5/);
+  });
+
+  it("строки до цепочки запечатываются один раз при запуске", () => {
+    const { db, bank } = chain();
+    db.prepare("UPDATE vb_ops SET hash = NULL").run();
+    const again = new VbStore(db);
+    expect(again.allOps().every((o) => o.hash)).toBe(true);
+    expect(bank.auditReport().ok).toBe(true);
+    // а строку без отпечатка потом уже не запечатать запуском
+    db.prepare("UPDATE vb_ops SET hash = NULL WHERE id = 2").run();
+    new VbStore(db);
+    expect(bank.auditReport().problems.map((p) => p.text).join("\n")).toMatch(/Строка 2 без отпечатка/);
+  });
+});

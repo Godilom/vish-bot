@@ -649,6 +649,7 @@ export class VishBank {
       claims: this.d.store.allClaims(),
       orders: this.d.store.allOrders(),
       canAward: (uid) => this.staffScope(uid) !== null,
+      sequence: this.d.store.opsSequence(),
     });
     return { ...r, year: this.year() };
   }
@@ -807,6 +808,9 @@ export function auditCaption(r: AuditResult): string {
     head + (warns ? ` Замечаний: ${warns}.` : ""),
     `Строк журнала: ${s.ops}, счетов: ${s.members}.`,
     `Начислено ${s.earned}, штрафов ${s.penalties}, обменов ${s.spent}, возвратов ${s.refunded}, переводов ${s.transferred}.`,
+    r.seal ? `Пломба: строка ${r.seal.id}, отпечаток ${r.seal.hash.slice(0, 16)}. Сохрани это сообщение: в следующем аудите строка ${r.seal.id} должна иметь тот же отпечаток.` : "",
     "Журнал — все операции; итоги — баланс и рейтинг каждой карты за этот учебный год (сумма её строк журнала).",
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

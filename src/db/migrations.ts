@@ -764,4 +764,6 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE vb_members ADD COLUMN seen_at TEXT;`,
   // 167: ВИШБанк по Положению 2026 — подтверждение к заявке в электронном виде (п. 3.5).
   `ALTER TABLE vb_claims ADD COLUMN proof TEXT;`,
+  // 168: ВИШБанк — отпечаток строки журнала (хэш-цепочка: SHA-256 от прошлого отпечатка и полей строки).
+  `ALTER TABLE vb_ops ADD COLUMN hash TEXT;`,
 ];

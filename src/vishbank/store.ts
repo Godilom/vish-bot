@@ -3,7 +3,7 @@
  * мерч, заказы, оргкомитет. Отдельный класс поверх той же базы, чтобы не
  * раздувать Repo (см. docs/TECH_DEBT.md). Журнал только дописывается.
  */
-import { randomInt } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import type { Db } from "../db/index.js";
 import { nowIso } from "../db/index.js";
 
@@ -33,6 +33,19 @@ export interface Op {
   ref: string | null;
   actorId: number | null;
   createdAt: string;
+  /** Отпечаток строки (решение 168); null — строка записана мимо бота или до цепочки. */
+  hash: string | null;
+}
+
+/**
+ * Отпечаток строки журнала: SHA-256 от отпечатка предыдущей строки и полей этой.
+ * Поправить или удалить строку в базе руками — значит порвать цепочку дальше,
+ * а пересчитать цепочку — значит разойтись с отпечатками, которые уже ушли
+ * оргкомитету в Telegram вместе с аудитом.
+ */
+export function opHash(prev: string, o: Omit<Op, "id" | "hash">): string {
+  const payload = JSON.stringify([prev, o.memberId, o.year, o.kind, o.balance, o.rating, o.category, o.title, o.ref, o.actorId, o.createdAt]);
+  return createHash("sha256").update(payload).digest("hex");
 }
 
 export interface Claim {
@@ -94,8 +107,9 @@ interface OpRow {
   ref: string | null;
   actor_id: number | null;
   created_at: string;
+  hash?: string | null;
 }
-const toOp = (r: OpRow): Op => ({ id: r.id, memberId: r.member_id, year: r.year, kind: r.kind as OpKind, balance: r.balance, rating: r.rating, category: r.category, title: r.title, ref: r.ref, actorId: r.actor_id, createdAt: r.created_at });
+const toOp = (r: OpRow): Op => ({ id: r.id, memberId: r.member_id, year: r.year, kind: r.kind as OpKind, balance: r.balance, rating: r.rating, category: r.category, title: r.title, ref: r.ref, actorId: r.actor_id, createdAt: r.created_at, hash: r.hash ?? null });
 
 interface ClaimRow {
   id: number;
@@ -149,7 +163,37 @@ export interface NewOp {
 }
 
 export class VbStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db) {
+    this.sealLegacy();
+  }
+
+  /**
+   * Строки, записанные до хэш-цепочки, запечатываются один раз — пока в журнале
+   * нет ни одного отпечатка. Потом строка без отпечатка — повод для аудита, а не для печати.
+   */
+  private sealLegacy(): void {
+    if (this.db.prepare("SELECT 1 FROM vb_ops WHERE hash IS NOT NULL LIMIT 1").get()) return;
+    const rows = (this.db.prepare("SELECT * FROM vb_ops ORDER BY id").all() as OpRow[]).map(toOp);
+    if (!rows.length) return;
+    const upd = this.db.prepare("UPDATE vb_ops SET hash = ? WHERE id = ?");
+    this.tx(() => {
+      let prev = "";
+      for (const o of rows) {
+        prev = opHash(prev, o);
+        upd.run(prev, o.id);
+      }
+    });
+  }
+
+  /** Отпечаток последней строки журнала — «пломба» для оргкомитета. */
+  lastHash(): { id: number; hash: string } | null {
+    return (this.db.prepare("SELECT id, hash FROM vb_ops WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1").get() as { id: number; hash: string } | undefined) ?? null;
+  }
+
+  /** Последний выданный id журнала (AUTOINCREMENT): больше последней строки — значит, хвост удалили. */
+  opsSequence(): number {
+    return (this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'vb_ops'").get() as { seq: number } | undefined)?.seq ?? 0;
+  }
 
   /** Несколько записей разом: перевод — это списание и зачисление, они не должны разойтись. */
   tx<T>(fn: () => T): T {
@@ -218,9 +262,12 @@ export class VbStore {
 
   // ---- журнал ----
   addOp(op: NewOp): number {
+    const row = { memberId: op.memberId, year: op.year, kind: op.kind, balance: op.balance, rating: op.rating, category: op.category ?? null, title: op.title ?? null, ref: op.ref ?? null, actorId: op.actorId ?? null, createdAt: nowIso() };
+    // Отпечаток прошлой строки — в той же синхронной записи: другой записи между ними не будет.
+    const prev = (this.db.prepare("SELECT hash FROM vb_ops ORDER BY id DESC LIMIT 1").get() as { hash: string | null } | undefined)?.hash ?? "";
     return this.db
-      .prepare("INSERT INTO vb_ops (member_id, year, kind, balance, rating, category, title, ref, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(op.memberId, op.year, op.kind, op.balance, op.rating, op.category ?? null, op.title ?? null, op.ref ?? null, op.actorId ?? null, nowIso()).lastInsertRowid;
+      .prepare("INSERT INTO vb_ops (member_id, year, kind, balance, rating, category, title, ref, actor_id, created_at, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(row.memberId, row.year, row.kind, row.balance, row.rating, row.category, row.title, row.ref, row.actorId, row.createdAt, opHash(prev, row)).lastInsertRowid;
   }
 
   totals(memberId: number, year: number): { balance: number; rating: number } {
