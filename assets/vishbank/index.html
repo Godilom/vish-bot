@@ -224,11 +224,18 @@ section{margin-top:20px}
   var PLATFORM = hp.has("WebAppData") || /[?&]platform=max/.test(location.search) ? "max" : "tg";
   var SDK = PLATFORM === "max" ? "https://st.max.ru/js/max-web-app.js" : "https://telegram.org/js/telegram-web-app.js";
   var app = null; // Telegram.WebApp или window.WebApp (МАКС)
-  var initData = PLATFORM === "max" ? (hp.get("WebAppData") || "") : (hp.get("tgWebAppData") || "");
+  var sp = new URLSearchParams(location.search);
+  var initData = PLATFORM === "max" ? (hp.get("WebAppData") || sp.get("WebAppData") || "") : (hp.get("tgWebAppData") || "");
 
   function sdk() { return PLATFORM === "max" ? window.WebApp : (window.Telegram && window.Telegram.WebApp); }
 
+  var booted = false;
   function boot() {
+    if (booted) { // SDK догрузился после таймаута: подхватить кнопку «Назад» и тему, без второй загрузки
+      if (!app && sdk()) { app = sdk(); try { app.ready && app.ready(); app.BackButton && app.BackButton.onClick(back); } catch (e) {} theme(); }
+      return;
+    }
+    booted = true;
     app = sdk() || null;
     if (app && app.initData) initData = app.initData;
     try { app && app.ready && app.ready(); } catch (e) {}
@@ -250,6 +257,8 @@ section{margin-top:20px}
   s.onload = boot;
   s.onerror = boot; // без SDK страница всё равно работает: initData есть во фрагменте адреса
   document.head.appendChild(s);
+  // telegram.org или st.max.ru тормозит — не ждём таймаута сети: данные уже в адресе.
+  setTimeout(function () { if (!booted && initData) boot(); }, 2500);
 
   // ---------- утилиты ----------
   function h(tag, attrs) {
@@ -350,9 +359,9 @@ section{margin-top:20px}
   IC.logo = IC.cherry.replace("<circle cx=\"9\"", "<path d=\"M16 4c4-2.5 9-1.5 11 1.5-4 2.5-8 1.5-11-1.5z\" fill=\"#3F6B1F\"/><circle cx=\"9\"");
   function icon(name) { var d = document.createElement("span"); d.innerHTML = IC[name] || ""; return d.firstChild || d; }
   function logo() { return icon("logo"); }
-  var CAT_ICON = { vish: "star", science: "flask", social: "molecule", sport: "sport", study: "book" };
-  var CAT_COLOR = { vish: "#8E1838", science: "#F0246C", social: "#F7A8C4", sport: "#3F6B1F", study: "#B0283A", import: "#C9B6BD", other: "#9C8A90" };
-  var CAT_LABEL = { vish: "Мероприятия ВИШ", science: "Наука", social: "Общественная", sport: "Спорт", study: "Учёба", import: "До ВИШБанка", other: "Другое" };
+  var CAT_ICON = { achievement: "rating", prize: "gift", vish: "star", science: "flask", social: "molecule", sport: "sport", study: "book", creative: "cherry" };
+  var CAT_COLOR = { achievement: "#5B1024", prize: "#C2185B", vish: "#8E1838", science: "#F0246C", social: "#F7A8C4", sport: "#3F6B1F", study: "#B0283A", creative: "#E07A1F", import: "#C9B6BD", other: "#9C8A90" };
+  var CAT_LABEL = { achievement: "Достижения", prize: "Розыгрыши", vish: "Мероприятия ВИШ", science: "Наука", social: "Общественная", sport: "Спорт", study: "Учёба", creative: "Творчество", import: "До ВИШБанка", other: "Другое" };
   var MON3 = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
   function dateShort(iso) { var d = new Date(iso); return d.getDate() + " " + MON3[d.getMonth()]; }
 
@@ -368,7 +377,7 @@ section{margin-top:20px}
       h("span", { cls: "sub", text: big ? "можно обменять · в рейтинге " + me.rating : "можно обменять на мерч" }),
       big
         ? h("span", { cls: "foot" }, h("span", { cls: "no", text: card4(me.cardNo) }), h("span", { cls: "till" }, "до", h("b", { text: till })))
-        : h("span", { cls: "foot" }, h("span", { cls: "chip" }, icon("chip"), "Рейтинг " + me.rating + " · " + rc.place + "-е место на курсе"), h("span", { cls: "dots", text: "•• " + me.cardNo.slice(4) })));
+        : h("span", { cls: "foot" }, h("span", { cls: "chip" }, icon("chip"), "Рейтинг " + me.rating + (rc.place ? " · " + rc.place + "-е место на курсе" : "")), h("span", { cls: "dots", text: "•• " + me.cardNo.slice(4) })));
   }
 
   function home() {
@@ -384,9 +393,9 @@ section{margin-top:20px}
         S.staff ? story(h("div", { cls: "in plain" }, icon("team")), "Оргкомитет", function () { open("staff"); }, true) : null),
       me.linkState === "pending" ? h("div", { cls: "note", style: "background:var(--c100);color:var(--c700);padding:10px 14px;border-radius:14px;margin:12px 0 0" }, "Баланс уже виден. Обмен и переводы откроются, когда оргкомитет подтвердит, что это ты.") : null,
       bankCard(false),
-      h("div", { cls: "burn" }, icon("flame"), "Сгорят 31 августа — через " + S.burnDays + " " + days(S.burnDays)),
+      me.balance > 0 ? h("div", { cls: "burn" }, icon("flame"), S.burnDays > 0 ? "Сгорят 31 августа — через " + S.burnDays + " " + days(S.burnDays) : "Сгорят сегодня в полночь") : null,
       h("div", { cls: "actions" },
-        h("button", { cls: "act", onclick: function () { open("claim"); } }, h("span", { cls: "ic" }, icon("plus")), "Подать заявку"),
+        h("button", { cls: "act", disabled: !!me.organizer, onclick: function () { if (me.organizer) return toast("Члены оргкомитета в премии не участвуют (п. 1.5.1)."); open("claim"); } }, h("span", { cls: "ic" }, icon("plus")), "Подать заявку"),
         h("button", { cls: "act", disabled: !S.transfers.enabled || me.linkState !== "confirmed", onclick: function () { if (!S.transfers.enabled) return toast("Переводы появятся после решения Старостата."); open("transfer"); } }, h("span", { cls: "ic" }, icon("transfer")), "Перевести"),
         h("button", { cls: "act", onclick: function () { open("card"); } }, h("span", { cls: "ic" }, icon("card")), "Моя карта")),
       h("section", null, h("h2", { text: "Сколько дают за участие" }), scale()),
@@ -410,8 +419,10 @@ section{margin-top:20px}
   }
   function opSub(o, withDate) {
     if (o.type === "claim") return o.state === "pending" ? "Заявка · ждёт оргкомитет" : o.sub;
-    var sub = o.type === "spend" && o.kind === "spend" ? "обмен" + (o.orderState === "issued" ? ", выдан" : o.orderState === "booked" ? ", ждёт выдачи" : "") : o.sub;
-    return withDate ? dateShort(o.at) + " · " + sub.charAt(0).toLowerCase() + sub.slice(1) : sub;
+    var sub = o.type === "spend" && o.kind === "spend" ? "обмен" + (o.orderState === "issued" ? ", выдан" : o.orderState === "booked" ? ", ждёт выдачи" : "") : (o.sub || "");
+    // Строчной делаем только подписи бота («Учебная»), не текст людей: «ВИШ», «Илья» остаются как есть.
+    if (o.type === "earn" && /^[А-ЯЁ][а-яё]/.test(sub)) sub = sub.charAt(0).toLowerCase() + sub.slice(1);
+    return withDate ? dateShort(o.at) + (sub ? " · " + sub : "") : sub;
   }
   function opRow(o, withDate) {
     var n = o.balance || o.rating;
@@ -503,12 +514,12 @@ section{margin-top:20px}
   var NOM_ICON = ["nomYear", "nomVol", "nomMedia", "flask", "star", "sport", "cherry"];
   function rating() {
     var r = S.rating[rScope];
-    var next = r.place > 1 && r.gap > 0 ? "До " + (r.place - 1) + "-го места — ещё " + r.gap + " " + word(r.gap) : r.place === 1 ? "Ты первый — держи темп!" : "";
+    var next = S.me.organizer ? "Ты в оргкомитете: в рейтинге премии не участвуешь (п. 1.5.1)." : !r.place ? (r.gap > 0 ? "Первые ВИШенки — и ты в рейтинге. До " + r.nextPlace + "-го места — " + r.gap + " " + word(r.gap) : "Первые ВИШенки — и ты в рейтинге.") : r.place > 1 && r.gap > 0 ? "До " + r.nextPlace + "-го места — ещё " + r.gap + " " + word(r.gap) : r.place === 1 ? "Ты первый — держи темп!" : "";
     var pct = r.place === 1 ? 100 : S.me.rating + r.gap > 0 ? Math.round(S.me.rating / (S.me.rating + r.gap) * 100) : 0;
     return h("div", null,
       h("div", { cls: "top" }, h("h1", { text: "Рейтинг" }), h("div", { cls: "seg" }, [["course", (S.me.course ? S.me.course + " курс" : "Курс")], ["all", "Вся ВИШ"]].map(function (x) { return h("button", { cls: rScope === x[0] ? "on" : "", onclick: function () { rScope = x[0]; render(); } }, x[1]); }))),
       h("div", { cls: "place" }, h("span", { cls: "deco" }),
-        h("div", { cls: "pr" }, h("div", null, h("div", { style: "font-size:14px", text: rScope === "course" ? "Твоё место на курсе" : "Твоё место в ВИШ" }), h("div", { cls: "n", text: String(r.place) })), h("div", { cls: "r" }, "за учебный год", h("b", { text: String(S.me.rating) }))),
+        h("div", { cls: "pr" }, h("div", null, h("div", { style: "font-size:14px", text: rScope === "course" ? "Твоё место на курсе" : "Твоё место в ВИШ" }), h("div", { cls: "n", text: r.place ? String(r.place) : "—" })), h("div", { cls: "r" }, "за учебный год", h("b", { text: String(S.me.rating) }))),
         h("div", { cls: "bar" }, h("i", { style: "width:" + pct + "%" })),
         next ? h("div", { cls: "hint", text: next }) : null),
       h("section", { style: "margin-top:14px" }, h("div", { cls: "list" }, r.top.map(function (x) {
@@ -573,16 +584,17 @@ section{margin-top:20px}
     if (!claimDraft) claimDraft = { title: "", date: S.today, category: "", level: "", proof: "" };
     var d = claimDraft;
     var lvl = S.levels.filter(function (l) { return l.id === d.level; })[0];
-    var deadline = (function () { var t = new Date(d.date + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + 30); return dateRu(t.toISOString()); })();
+    // Дату стёрли — не падаем: Invalid Date.toISOString() бросает.
+    var deadline = (function () { var t = new Date(d.date + "T12:00:00Z"); if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date) || isNaN(t.getTime())) return null; t.setUTCDate(t.getUTCDate() + 30); return dateRu(t.toISOString()); })();
     var err = h("div", { cls: "err" });
     var send = h("button", { cls: "btn", onclick: function () {
       send.disabled = true;
-      api("claim", d).then(function (r) { haptic("success"); claimDraft = null; toast("Заявка отправлена: +" + r.points + " после одобрения"); stack = []; reload(); })
+      api("claim", d).then(function (r) { haptic("success"); claimDraft = null; toast("Заявка отправлена: +" + r.points + (r.max > r.points ? "–" + r.max : "") + " после одобрения"); stack = []; reload(); })
         .catch(function (e) { haptic("error"); err.textContent = e.message; send.disabled = false; });
     } }, "Отправить старосте" + (lvl ? " · " + lvl.label : ""));
     return h("div", { cls: "screen on" }, bar("Заявка на ВИШенки"),
       h("div", { cls: "field" }, h("label", { text: "Что было" }), h("input", { value: d.title, maxlength: 120, placeholder: "Городская олимпиада по физике", oninput: function (e) { d.title = e.target.value; } })),
-      h("div", { cls: "field" }, h("label", { text: "Когда · подать до " + deadline }), h("input", { type: "date", value: d.date, max: S.today, onchange: function (e) { d.date = e.target.value; render(); } })),
+      h("div", { cls: "field" }, h("label", { text: deadline ? "Когда · подать до " + deadline : "Когда · укажи дату" }), h("input", { type: "date", value: d.date, max: S.today, onchange: function (e) { d.date = e.target.value; render(); } })),
       h("div", { cls: "field" }, h("label", { text: "Направление" }), h("div", { cls: "pills" }, S.categories.map(function (c) { return h("button", { cls: "pill" + (d.category === c.id ? " on" : ""), onclick: function () { d.category = c.id; render(); } }, c.title); }))),
       h("div", { cls: "field" }, h("label", { text: "Награда, уровень" }), h("div", { cls: "pills" }, S.levels.filter(function (l) { return l.kind === "award"; }).map(lvlPill))),
       h("div", { cls: "field" }, h("label", { text: "Или дело в ВИШ" }), h("div", { cls: "pills" }, S.levels.filter(function (l) { return l.kind === "activity" && l.claim; }).map(lvlPill))),
@@ -595,8 +607,9 @@ section{margin-top:20px}
   // ---------- перевод ----------
   var tr = null;
   function transferScreen() {
-    if (!tr) tr = { q: "", found: [], to: null, amount: 2, message: "" };
     var left = S.transferLeft, err = h("div", { cls: "err" });
+    var cap = Math.max(0, Math.min(left, S.me.balance));
+    if (!tr) tr = { q: "", found: [], to: null, amount: Math.min(2, Math.max(1, cap)), message: "" };
     var list = h("div", { cls: "list", style: "margin-top:10px" });
     function draw() {
       list.replaceChildren();
@@ -611,11 +624,13 @@ section{margin-top:20px}
       api("transfer", { to: tr.to.id, amount: tr.amount, message: tr.message }).then(function (r) { haptic("success"); tr = null; reload(function () { stack = [{ s: "transferDone", a: r }]; }); })
         .catch(function (e) { haptic("error"); err.textContent = e.message; btn.disabled = false; });
     } }, "Перевести " + tr.amount + " " + word(tr.amount));
+    function setAmount(n) { tr.amount = n; btn.textContent = "Перевести " + n + " " + word(n); }
     return h("div", { cls: "screen on" }, bar("Перевод вишевцу"),
       h("div", { cls: "field" }, h("label", { text: "Кому" }), tr.to ? h("div", { cls: "list" }, h("div", { cls: "li" }, h("span", { cls: "dot ok", text: tr.to.name[0] }), h("span", { cls: "tx" }, h("span", { cls: "t", text: tr.to.name }), h("span", { cls: "s", text: tr.to.group })), h("button", { cls: "link", onclick: function () { tr.to = null; render(); } }, "Другой"))) : [search, list]),
       h("div", { cls: "field" }, h("label", { text: "Сколько · доступно " + S.me.balance + ", в этом месяце ещё " + left }),
-        h("div", { cls: "pills" }, [1, 2, 5].map(function (n) { return h("button", { cls: "pill" + (tr.amount === n ? " on" : ""), disabled: n > left, onclick: function () { tr.amount = n; render(); } }, String(n)); }),
-          h("input", { type: "number", min: 1, max: left, value: tr.amount, style: "width:90px", onchange: function (e) { tr.amount = Math.max(1, parseInt(e.target.value, 10) || 1); render(); } }))),
+        h("div", { cls: "pills" }, [1, 2, 5].map(function (n) { return h("button", { cls: "pill" + (tr.amount === n ? " on" : ""), disabled: n > cap, onclick: function () { tr.amount = n; render(); } }, String(n)); }),
+          // oninput без перерисовки: иначе потеря фокуса перед тапом по «Перевести» съедает нажатие.
+          h("input", { type: "number", min: 1, max: cap, value: tr.amount, style: "width:90px", oninput: function (e) { setAmount(Math.max(1, Math.min(cap || 1, parseInt(e.target.value, 10) || 1))); } }))),
       h("div", { cls: "field" }, h("label", { text: "Сообщение получателю" }), h("input", { value: tr.message, maxlength: 100, placeholder: "Спасибо за конспект", oninput: function (e) { tr.message = e.target.value; } })),
       h("p", { cls: "note", text: "Переводится только то, что можно обменять. Рейтинг не меняется ни у тебя, ни у получателя. До " + S.transfers.limit + " " + word(S.transfers.limit) + " в месяц." }),
       err, h("section", null, btn));
@@ -663,41 +678,81 @@ section{margin-top:20px}
   }
 
   // ---------- оргкомитет ----------
-  var st = { tab: "claims", data: null, q: "", found: [], member: null, points: 2, category: "vish", title: "", mode: "one", group: "" };
+  var st = { tab: "claims", data: null, q: "", found: [], member: null, kind: null, amount: null, category: "study", headCat: "vish", title: "", mode: "one", group: "" };
   function staffScreen() {
     var err = h("div", { cls: "err" });
     var body = h("div");
     if (!st.data) { api("staff").then(function (d) { st.data = d; render(); }).catch(function (e) { err.textContent = e.message; }); body.appendChild(h("div", { cls: "empty" }, "Загружаю…")); }
-    else body.appendChild(({ claims: staffClaims, links: staffLinks, issue: staffIssue, award: staffAward })[st.tab](err));
+    else body.appendChild(({ claims: staffClaims, links: staffLinks, issue: staffIssue, award: staffAward, audit: staffAudit })[st.tab](err));
     function refresh() { st.data = null; render(); }
     staffScreen.refresh = refresh;
     var d = st.data || { claims: [], links: [], orders: [], scope: 0 };
     return h("div", { cls: "screen on" }, bar("Оргкомитет премии" + (d.scope ? " · " + d.scope + " курс" : "")),
       h("div", { cls: "seg" }, [["claims", "Заявки · " + d.claims.length], ["links", "Карты · " + d.links.length], ["issue", "Выдача · " + d.orders.length], ["award", "Начислить"]].map(function (x) { return h("button", { cls: st.tab === x[0] ? "on" : "", style: "font-size:12.5px", onclick: function () { st.tab = x[0]; render(); } }, x[1]); })),
-      err, body);
+      err, body,
+      d.scope === 0 && st.tab !== "audit" ? h("button", { cls: "rowlink", onclick: function () { st.tab = "audit"; st.audit = null; render(); } }, h("span", { text: "Аудит: сверка журнала" }), icon("chevron")) : null);
   }
+  function staffAudit(err) {
+    if (!st.audit) { api("audit").then(function (r) { st.audit = r; render(); }).catch(function (e) { err.textContent = e.message; }); return h("div", { cls: "empty" }, "Сверяю журнал…"); }
+    var a = st.audit, s = a.stats;
+    var errors = a.problems.filter(function (p) { return p.level === "error"; });
+    var warns = a.problems.filter(function (p) { return p.level !== "error"; });
+    return h("div", null,
+      h("div", { cls: "box", style: "margin-top:12px;background:" + (a.ok ? "var(--leaf100)" : "var(--c100)") },
+        h("b", { style: "font-size:17px;color:" + (a.ok ? "var(--leaf)" : "var(--c700)"), text: a.ok ? "Всё сходится" : "Расхождений: " + errors.length }),
+        h("p", { cls: "note", style: "margin:6px 0 0", text: "Каждое начисление сверено с заявкой, обмен — с заказом, перевод — с парной строкой; балансы не ниже нуля; никто не начислил сам себе; цепочка отпечатков строк цела." })),
+      a.seal ? h("p", { cls: "note", text: "Пломба: строка " + a.seal.id + " · " + a.seal.hash.slice(0, 16) + ". Она придёт в бот вместе с файлами: в следующем аудите у этой строки должен быть тот же отпечаток." }) : null,
+      h("section", null, h("div", { cls: "rows" },
+        h("div", null, h("span", { text: "Строк журнала" }), h("span", { text: String(s.ops) })),
+        h("div", null, h("span", { text: "Начислено" }), h("span", { text: "+" + s.earned })),
+        h("div", null, h("span", { text: "Штрафы" }), h("span", { text: s.penalties ? "−" + s.penalties : "0" })),
+        h("div", null, h("span", { text: "Обмены / возвраты" }), h("span", { text: (s.spent ? "−" + s.spent : "0") + " / " + (s.refunded ? "+" + s.refunded : "0") })),
+        h("div", null, h("span", { text: "Переводы" }), h("span", { text: String(s.transferred) })))),
+      a.problems.length ? h("section", null, h("h2", { text: "Что не сходится" }), h("div", { cls: "list" }, errors.concat(warns).map(function (p) {
+        return h("div", { cls: "li" }, h("span", { cls: "dot" }, icon(p.level === "error" ? "alert" : "eye")), h("span", { cls: "tx" }, h("span", { cls: "t", style: "white-space:normal", text: p.text })));
+      }))) : null,
+      h("section", null, h("button", { cls: "btn", onclick: function () { act("auditSend", {}, "Журнал и итоги отправлены в бот"); } }, "Прислать журнал в бот · CSV")),
+      h("p", { cls: "note", text: "Придут два файла: журнал всех операций и итоги по картам за этот учебный год. Итог карты = сумма её строк журнала — можно пересчитать в таблице." }),
+      h("section", null, h("button", { cls: "btn ghost", onclick: function () { st.tab = "claims"; render(); } }, "Назад к заявкам")));
+  }
+  // Одно действие оргкомитета за раз + ключ повтора: двойной тап не начислит дважды.
+  var acting = false;
+  function nonce() { return Math.random().toString(36).slice(2, 12) + Date.now().toString(36); }
   function act(op, data, okMsg) {
-    return api(op, data).then(function (r) { haptic("success"); if (okMsg) toast(okMsg); st.data = null; S && reload(); return r; }).catch(function (e) { haptic("error"); toast(e.message); });
+    if (acting) return Promise.resolve(null);
+    acting = true;
+    document.querySelectorAll(".screen .btn").forEach(function (b) { b.disabled = true; });
+    return api(op, Object.assign({ nonce: nonce() }, data)).then(function (r) { acting = false; haptic("success"); if (okMsg) toast(typeof okMsg === "function" ? okMsg(r) : okMsg); st.data = null; S && reload(); return r; })
+      .catch(function (e) { acting = false; haptic("error"); toast(e.message); render(); return null; });
   }
   function staffClaims() {
     if (!st.data.claims.length) return h("div", { cls: "empty" }, "Новых заявок нет.");
     return h("div", null, st.data.claims.map(function (c) {
       return h("div", { cls: "box", style: "margin-top:10px" },
-        h("div", { style: "display:flex;justify-content:space-between;gap:8px" }, h("div", null, h("b", { text: c.who }), h("div", { cls: "s", style: "font-size:12.5px;color:var(--muted)", text: c.group + " · подана " + dateRu(c.at) })), h("b", { style: "color:var(--c500);font-size:19px", text: "+" + c.points })),
+        h("div", { style: "display:flex;justify-content:space-between;gap:8px" }, h("div", null, h("b", { text: c.who }), h("div", { cls: "s", style: "font-size:12.5px;color:var(--muted)", text: c.group + " · подана " + dateRu(c.at) + " · рейтинг за год " + c.rating })), h("b", { style: "color:var(--c500);font-size:19px", text: "+" + c.points + (c.max > c.points ? "–" + c.max : "") })),
         h("p", { style: "margin-top:8px", text: c.title }),
         h("div", { style: "font-size:13px;color:var(--muted)", text: dateRu(c.date) + " · " + c.category.toLowerCase() + " · " + c.level }),
-        c.proof ? (/^https?:\/\//i.test(c.proof) ? h("a", { href: c.proof, target: "_blank", rel: "noopener", style: "display:block;margin-top:6px;font-size:13px;color:var(--c500);word-break:break-all", text: c.proof }) : h("div", { style: "margin-top:6px;font-size:13px", text: "Подтверждение: " + c.proof })) : h("div", { style: "margin-top:6px;font-size:13px;color:var(--muted)", text: "Без подтверждения (подана до Положения 2026)" }),
+        c.proof ? (/^(https?:\/\/)?([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(c.proof) ? h("a", { href: (/^https?:/i.test(c.proof) ? "" : "https://") + c.proof, target: "_blank", rel: "noopener", style: "display:block;margin-top:6px;font-size:13px;color:var(--c500);word-break:break-all", text: c.proof }) : h("div", { style: "margin-top:6px;font-size:13px", text: "Подтверждение: " + c.proof })) : h("div", { style: "margin-top:6px;font-size:13px;color:var(--muted)", text: "Без подтверждения (подана до Положения 2026)" }),
         c.organizer ? h("div", { cls: "err", style: "margin-top:6px", text: "Член оргкомитета: в премии не участвует (п. 1.5.1)" }) : null,
         h("div", { style: "display:flex;gap:8px;margin-top:12px;flex-wrap:wrap" },
           h("button", { cls: "btn ghost small", style: "flex:1", onclick: function () { ask("Отклонить заявку? Причину увидит студент.", "Отклонить", "Причина, например: нет подтверждения").then(function (why) { if (why !== null) act("reject", { id: c.id, reason: why }, "Отклонено"); }); } }, "Отклонить…"),
-          c.organizer ? null : range(c.points, c.max).map(function (p) { return h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("approve", { id: c.id, points: p }, "Начислено +" + p); } }, (c.max > c.points ? "+" : "Начислить +") + p); })));
+          c.organizer ? null : range(c.points, c.max).map(function (p) { return h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("approve", { id: c.id, points: p }, "Начислено +" + p); } }, (c.max > c.points ? "+" : "Начислить +") + p); })),
+        // Студент ошибся с уровнем награды — поправить и начислить, а не отклонять.
+        c.organizer || c.max > c.points ? null : h("button", { cls: "link", style: "margin-top:8px;font-size:13px", onclick: function () {
+          var opts = S.levels.filter(function (l) { return l.kind === "award" && l.id !== c.levelId; });
+          sheetIn.replaceChildren(h("p", { style: "font-size:16px;font-weight:600;margin:0 4px 14px", text: "Другой уровень награды" }),
+            h("div", { cls: "pills" }, opts.map(function (l) { return h("button", { cls: "pill", onclick: function () { sheet.classList.remove("on"); sheetDone = null; act("approve", { id: c.id, level: l.id }, "Начислено " + l.label + " · " + l.short); } }, l.label + " " + l.short); })));
+          sheetDone = function () {}; sheet.classList.add("on");
+        } }, "Уровень другой…"));
     }), h("p", { cls: "note", text: "Проверь подтверждение (п. 3.5). Для дел в ВИШ с вилкой баллов выбери число сам." }));
   }
   function range(a, b) { var r = []; for (var i = a; i <= b; i++) r.push(i); return r; }
   function staffLinks() {
     if (!st.data.links.length) return h("div", { cls: "empty" }, "Новых привязок нет.");
     return h("div", null, st.data.links.map(function (m) {
-      return h("div", { cls: "box", style: "margin-top:10px" }, h("b", { text: m.who }), h("div", { style: "font-size:13px;color:var(--muted)", text: m.group }),
+      return h("div", { cls: "box", style: "margin-top:10px" }, h("b", { text: m.who }), h("div", { style: "font-size:13px;color:var(--muted)", text: m.group + (m.selfMade ? " · нет в списке премии, завёл сам" : "") }),
+        h("div", { style: "font-size:13px;margin-top:6px", text: "Аккаунт: " + (m.account || "неизвестен") }),
+        m.groupChanged ? h("div", { cls: "err", style: "margin-top:6px", text: "Группу в боте сменил " + dateRu(m.groupChanged) + " — проверь, что он правда из " + m.group }) : null,
         h("div", { style: "display:flex;gap:8px;margin-top:12px" },
           h("button", { cls: "btn ghost small", style: "flex:1", onclick: function () { act("confirmLink", { id: m.id, yes: false }, "Отклонено"); } }, "Не он"),
           h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("confirmLink", { id: m.id, yes: true }, "Подтверждено"); } }, "Подтвердить")));
@@ -707,7 +762,12 @@ section{margin-top:20px}
     var code = h("input", { inputmode: "numeric", maxlength: 4, placeholder: "Код из 4 цифр", style: "font-size:24px;text-align:center;letter-spacing:8px" });
     return h("div", null,
       h("div", { cls: "field" }, h("label", { text: "Код получения, который назвал студент" }), code),
-      h("section", null, h("button", { cls: "btn", onclick: function () { act("issue", { code: code.value }).then(function (r) { if (r) toast("Выдано: " + r.title + " — " + r.who + ". " + r.reminder); }); } }, "Отметить выдачу")),
+      h("section", null, h("button", { cls: "btn", onclick: function () {
+        // Сначала показать, кому и что: ошибка в цифре не должна закрыть чужой заказ.
+        api("issuePeek", { code: code.value }).then(function (p) {
+          return ask("Выдать «" + p.title + "»: " + p.who + ", " + p.group + "?", "Выдать").then(function (ok) { if (ok) return act("issue", { code: code.value, id: p.id }).then(function (r) { if (r) toast("Выдано: " + r.title + " — " + r.who + ". " + r.reminder); }); });
+        }).catch(function (e) { haptic("error"); toast(e.message); });
+      } }, "Проверить код")),
       st.data.orders.length ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, st.data.orders.map(function (o) {
         return h("div", { cls: "li" }, h("span", { cls: "dot" }, icon("gift")), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title + " · " + o.price }), h("span", { cls: "s", text: o.who + " · " + o.group })), h("button", { cls: "link", onclick: function () { ask("Снять бронь и вернуть ВИШенки студенту?", "Снять").then(function (ok) { if (ok) act("staffCancel", { id: o.id }, "Бронь снята"); }); } }, "Снять"));
       }))) : null);
@@ -717,20 +777,76 @@ section{margin-top:20px}
     function draw() { list.replaceChildren(); list.hidden = !st.found.length; st.found.forEach(function (m) { list.appendChild(h("button", { cls: "li", style: "width:100%;text-align:left", onclick: function () { st.member = m; st.found = []; render(); } }, h("span", { cls: "tx" }, h("span", { cls: "t", text: m.who }), h("span", { cls: "s", text: m.group })))); }); }
     draw();
     var tmr = 0;
-    var modes = h("div", { cls: "seg", style: "margin-top:12px" }, [["one", "Студенту"], ["group", "Всей группе · +1"]].map(function (x) { return h("button", { cls: st.mode === x[0] ? "on" : "", onclick: function () { st.mode = x[0]; render(); } }, x[1]); }));
+    var d = st.data;
+    var tabs = [["one", "Студенту"], ["group", "Группе · +1"]].concat(d.head ? [["head", "Спецформа"]] : []);
+    if (st.mode === "head" && !d.head) st.mode = "one";
+    var modes = h("div", { cls: "seg", style: "margin-top:12px" }, tabs.map(function (x) { return h("button", { cls: st.mode === x[0] ? "on" : "", onclick: function () { st.mode = x[0]; st.amount = null; render(); } }, x[1]); }));
+    function pills(items, cur, set) { return h("div", { cls: "pills" }, items.map(function (c) { return h("button", { cls: "pill" + (cur === c.id ? " on" : ""), onclick: function () { set(c.id); render(); } }, c.title); })); }
+    var normal = d.categories.filter(function (c) { return !c.special; });
     if (st.mode === "group") return h("div", null, modes,
-      h("div", { cls: "field" }, h("label", { text: "Группа" }), h("div", { cls: "pills" }, (st.data.groups || []).map(function (g) { return h("button", { cls: "pill" + (st.group === g.key ? " on" : ""), onclick: function () { st.group = g.key; render(); } }, g.title); }))),
-      h("div", { cls: "field" }, h("label", { text: "Направление" }), h("div", { cls: "pills" }, st.data.categories.map(function (c) { return h("button", { cls: "pill" + (st.category === c.id ? " on" : ""), onclick: function () { st.category = c.id; render(); } }, c.title); }))),
+      h("div", { cls: "field" }, h("label", { text: "Группа" }), h("div", { cls: "pills" }, (d.groups || []).map(function (g) { return h("button", { cls: "pill" + (st.group === g.key ? " on" : ""), onclick: function () { st.group = g.key; render(); } }, g.title); }))),
+      h("div", { cls: "field" }, h("label", { text: "Направление" }), pills(normal, st.category, function (id) { st.category = id; })),
       h("div", { cls: "field" }, h("label", { text: "Что выполнили" }), h("input", { value: st.title, maxlength: 120, placeholder: "Вся группа прошла опрос", oninput: function (e) { st.title = e.target.value; } })),
       h("p", { cls: "note", text: "Командное достижение по представлению старосты: +1 каждому из списка премии группы, кроме членов оргкомитета (Приложение № 1)." }),
       h("section", null, h("button", { cls: "btn", onclick: function () { if (!st.group) return toast("Выбери группу"); act("awardGroup", { group: st.group, category: st.category, title: st.title }).then(function (r) { if (r) { toast("+" + r.points + " каждому: " + r.count + " чел., " + r.group); st.title = ""; } }); } }, "Начислить группе")));
-    return h("div", null, modes,
-      h("div", { cls: "field" }, h("label", { text: "Кому" }), st.member ? h("div", { cls: "list" }, h("div", { cls: "li" }, h("span", { cls: "tx" }, h("span", { cls: "t", text: st.member.who }), h("span", { cls: "s", text: st.member.group })), h("button", { cls: "link", onclick: function () { st.member = null; render(); } }, "Другой")))
-        : [h("input", { value: st.q, placeholder: "Фамилия", oninput: function (e) { st.q = e.target.value; clearTimeout(tmr); tmr = setTimeout(function () { api("staffFind", { q: st.q }).then(function (r) { st.found = r.found; draw(); }); }, 300); } }), list]),
-      h("div", { cls: "field" }, h("label", { text: "Сколько (минус — штраф: до половины баллов за месяц, раз в семестр, п. 3.12)" }), h("input", { type: "number", value: st.points, min: -50, max: 50, onchange: function (e) { st.points = parseInt(e.target.value, 10) || 0; } })),
-      h("div", { cls: "field" }, h("label", { text: "Направление" }), h("div", { cls: "pills" }, st.data.categories.map(function (c) { return h("button", { cls: "pill" + (st.category === c.id ? " on" : ""), onclick: function () { st.category = c.id; render(); } }, c.title); }))),
-      h("div", { cls: "field" }, h("label", { text: "За что" }), h("input", { value: st.title, maxlength: 120, placeholder: "Волонтёр на дне открытых дверей", oninput: function (e) { st.title = e.target.value; } })),
-      h("section", null, h("button", { cls: "btn", onclick: function () { if (!st.member) return toast("Выбери студента"); act("award", { member: st.member.id, points: st.points, category: st.category, title: st.title }, "Готово").then(function (r) { if (r) { st.member = null; st.title = ""; } }); } }, "Провести")));
+    var who = h("div", { cls: "field" }, h("label", { text: "Кому" }), st.member ? h("div", { cls: "list" }, h("div", { cls: "li" }, h("span", { cls: "tx" }, h("span", { cls: "t", text: st.member.who }), h("span", { cls: "s", text: st.member.group })), h("button", { cls: "link", onclick: function () { st.member = null; render(); } }, "Другой")))
+      : [h("input", { value: st.q, placeholder: "Фамилия", oninput: function (e) { st.q = e.target.value; clearTimeout(tmr); tmr = setTimeout(function () { if (st.q.trim().length < 2) { st.found = []; draw(); return; } api("staffFind", { q: st.q }).then(function (r) { st.found = r.found; draw(); }).catch(function (e2) { err.textContent = e2.message; }); }, 300); } }), list]);
+    function done(r) { if (r) { st.member = null; st.title = ""; st.ops = null; st.amount = null; } }
+    // Спецформа главы комитета: особые категории и любое число (решение 170).
+    if (st.mode === "head") {
+      var cats = d.categories.filter(function (c) { return c.special; }).concat(normal);
+      if (!cats.some(function (c) { return c.id === st.headCat; })) st.headCat = cats[0].id;
+      return h("div", null, modes, who,
+        h("div", { cls: "field" }, h("label", { text: "Категория" }), pills(cats, st.headCat, function (id) { st.headCat = id; })),
+        h("div", { cls: "field" }, h("label", { text: "Сколько Вишенок · до " + d.headMax }), h("input", { type: "number", inputmode: "numeric", min: 1, max: d.headMax, value: st.amount || "", placeholder: "Например, 10", oninput: function (e) { st.amount = parseInt(e.target.value, 10) || null; } })),
+        h("div", { cls: "field" }, h("label", { text: "За что" }), h("input", { value: st.title, maxlength: 120, placeholder: "Победитель розыгрыша в канале ВИШ", oninput: function (e) { st.title = e.target.value; } })),
+        h("p", { cls: "note", text: "Только у главы комитета: без вилки Приложения № 1. В аудите строка помечена как спецначисление." }),
+        h("section", null, h("button", { cls: "btn", onclick: function () {
+          if (!st.member) return toast("Выбери студента");
+          if (!st.amount || st.amount < 1) return toast("Сколько Вишенок?");
+          act("award", { member: st.member.id, points: st.amount, category: st.headCat, title: st.title }, function (r) { return "Начислено +" + r.points; }).then(done);
+        } }, "Начислить")),
+        st.member ? staffFixes() : null);
+    }
+    // Обычное начисление: вид деятельности из Приложения № 1 и число в его вилке, или штраф.
+    var kinds = d.levels.filter(function (l) { return l.id !== "team"; });
+    var lvl = kinds.filter(function (l) { return l.id === st.kind; })[0] || null;
+    var pen = st.kind === "penalty";
+    if (lvl && (st.amount == null || st.amount < lvl.points || st.amount > lvl.max)) st.amount = lvl.points;
+    if (!normal.some(function (c) { return c.id === st.category; })) st.category = normal[0].id;
+    return h("div", null, modes, who,
+      h("div", { cls: "field" }, h("label", { text: "За что" }), h("div", { cls: "pills" },
+        kinds.map(function (l) { return h("button", { cls: "pill" + (st.kind === l.id ? " on" : ""), onclick: function () { st.kind = l.id; st.amount = null; render(); } }, l.short + " " + l.label); }),
+        h("button", { cls: "pill" + (pen ? " on" : ""), onclick: function () { st.kind = "penalty"; st.amount = null; render(); } }, "Штраф"))),
+      lvl ? h("div", { cls: "field" }, h("label", { text: lvl.title }), lvl.max > lvl.points ? h("div", { cls: "pills" }, range(lvl.points, lvl.max).map(function (p) { return h("button", { cls: "pill" + (st.amount === p ? " on" : ""), onclick: function () { st.amount = p; render(); } }, "+" + p); })) : null) : null,
+      lvl ? h("div", { cls: "field" }, h("label", { text: "Направление" }), pills(normal, st.category, function (id) { st.category = id; })) : null,
+      pen ? h("div", { cls: "field" }, h("label", { text: "Сколько снять (до половины баллов за месяц, раз в семестр, п. 3.12)" }), h("input", { type: "number", inputmode: "numeric", min: 1, max: 50, value: st.amount || "", placeholder: "Например, 2", oninput: function (e) { st.amount = parseInt(e.target.value, 10) || null; } })) : null,
+      lvl || pen ? h("div", { cls: "field" }, h("label", { text: pen ? "Причина штрафа" : "Подробнее · необязательно" }), h("input", { value: st.title, maxlength: 120, placeholder: pen ? "Нарушение правил распорядка" : "Волонтёр на дне открытых дверей", oninput: function (e) { st.title = e.target.value; } })) : null,
+      h("section", null, h("button", { cls: "btn", onclick: function () {
+        if (!st.member) return toast("Выбери студента");
+        if (!lvl && !pen) return toast("Выбери, за что");
+        if (pen && !(st.amount > 0)) return toast("Сколько снять?");
+        var body = pen ? { member: st.member.id, points: -st.amount, title: st.title } : { member: st.member.id, points: st.amount, level: lvl.id, category: st.category, title: st.title };
+        act("award", body, function (r) { return r.points < 0 ? (r.points !== r.asked ? "Штраф " + r.points + " (по п. 3.12 больше нельзя, просили " + r.asked + ")" : "Штраф " + r.points) : "Начислено +" + r.points; }).then(done);
+      } }, pen ? "Оштрафовать" : "Начислить" + (lvl ? " +" + st.amount : ""))),
+      st.member ? staffFixes() : null);
+  }
+  // Ошибочное начисление снимаем «Исправлением» — это не штраф и не тратит лимит п. 3.12.
+  function staffFixes() {
+    if (!st.ops || st.ops.member !== st.member.id) { st.ops = { member: st.member.id, list: null }; api("staffOps", { id: st.member.id }).then(function (r) { if (st.ops && st.ops.member === st.member.id) { st.ops.list = r.ops; render(); } }).catch(function (e) { toast(e.message); }); }
+    var list = st.ops.list;
+    return h("section", null, h("h2", { text: "Исправить ошибочное начисление" }),
+      !list ? h("div", { cls: "empty" }, "Загружаю…") : !list.length ? h("div", { cls: "empty" }, "Начислений в этом году нет.") :
+        h("div", { cls: "list" }, list.map(function (o) {
+          return h("div", { cls: "li" }, h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title }), h("span", { cls: "s", text: dateShort(o.at) + " · +" + o.points + (o.left < o.points ? ", осталось " + o.left : "") })),
+            h("button", { cls: "link", onclick: function () { ask("Снять до " + o.left + " — сколько и почему? Это не штраф. Формат: «число причина», например «" + o.left + " начислили не тому».", "Исправить", o.left + " начислили не тому").then(function (v) {
+              if (v === null) return;
+              var m = /^\s*(\d+)\s+(.{3,})$/.exec(v || "");
+              if (!m) return toast("Напиши число и причину: «" + o.left + " начислили не тому»");
+              act("fix", { op: o.id, amount: Number(m[1]), title: m[2] }, function (r) { return "Исправлено: −" + r.amount; }).then(function (r) { if (r) st.ops = null; });
+            }); } }, "Исправить"));
+        })),
+      h("p", { cls: "note", text: "Исправление снимает баллы с конкретного начисления — целиком или часть. В истории студента будет «Исправление», а не «Штраф»." }));
   }
 })();
 </script>

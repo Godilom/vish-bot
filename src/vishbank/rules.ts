@@ -39,16 +39,19 @@ export const LEVELS = [
 export type LevelId = (typeof LEVELS)[number]["id"];
 
 /**
- * Направления деятельности (п. 1.4). staff — только для начисления оргкомитетом:
- * «Мероприятие ВИШ» осталось для старых записей и начислений без заявки.
+ * Направления деятельности (п. 1.4) и особые категории. special — только в
+ * спецформе главы комитета (решение 170): «Мероприятие ВИШ», «Достижение»,
+ * «Розыгрыш» — без заявки и без вилки Приложения № 1, любое число Вишенок.
  */
 export const CATEGORIES = [
-  { id: "study", title: "Учебная", staff: false },
-  { id: "science", title: "Научная", staff: false },
-  { id: "social", title: "Общественная", staff: false },
-  { id: "sport", title: "Спортивная", staff: false },
-  { id: "creative", title: "Творческая", staff: false },
-  { id: "vish", title: "Мероприятие ВИШ", staff: true },
+  { id: "study", title: "Учебная", special: false },
+  { id: "science", title: "Научная", special: false },
+  { id: "social", title: "Общественная", special: false },
+  { id: "sport", title: "Спортивная", special: false },
+  { id: "creative", title: "Творческая", special: false },
+  { id: "vish", title: "Мероприятие ВИШ", special: true },
+  { id: "achievement", title: "Достижение", special: true },
+  { id: "prize", title: "Розыгрыш", special: true },
 ] as const;
 export type CategoryId = (typeof CATEGORIES)[number]["id"];
 
@@ -57,6 +60,9 @@ export const categoryOf = (id: string): (typeof CATEGORIES)[number] | undefined 
 
 /** «+2» или «+1–2» — как в Приложении № 1. */
 export const pointsLabel = (l: { points: number; max: number }): string => (l.max > l.points ? `+${l.points}–${l.max}` : `+${l.points}`);
+
+/** Спецформа главы комитета: сколько Вишенок можно начислить одной строкой (защита от опечатки «500» вместо «5»). */
+export const HEAD_AWARD_MAX = 100;
 
 /** Срок подачи подтверждения после события (п. 3.5). */
 export const CLAIM_DAYS = 30;
@@ -170,7 +176,13 @@ export function vishenok(n: number): string {
 
 /** ФИО из ввода: 2–4 слова из букв и дефисов, каждое с заглавной. */
 export function cleanFio(raw: string): string | null {
-  const words = raw.replace(/[^\p{L}\s-]/gu, " ").split(/\s+/).filter(Boolean);
+  // Дефис — только внутри слова («Петров-Водкин»), слово без букв («-») не слово.
+  const words = raw
+    .replace(/[^\p{L}\s-]/gu, " ")
+    .split(/\s+/)
+    .map((w) => w.replace(/^-+|-+$/g, "").replace(/-{2,}/g, "-"))
+    .filter((w) => /\p{L}/u.test(w));
   if (words.length < 2 || words.length > 4 || words.some((w) => w.length > 40)) return null;
-  return words.map((w) => w[0]!.toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+  const cap = (part: string) => part[0]!.toUpperCase() + part.slice(1).toLowerCase();
+  return words.map((w) => w.split("-").map(cap).join("-")).join(" ");
 }

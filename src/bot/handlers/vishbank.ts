@@ -10,11 +10,13 @@
  *   /vb                         — состояние и подсказка
  *   /vb_open on|off             — открыть студентам / закрыть (оргкомитет видит всегда)
  *   /vb_import + строки         — «ФИО;группа;рейтинг[;баланс]», или файл .csv с подписью /vb_import
- *   /vb_staff 123456789 2 [макс] — оргкомитет 2 курса (0 — все курсы); /vb_staff_del 123456789 [макс]
+ *   /vb_staff 123456789 2 [макс] [глава] — оргкомитет 2 курса (0 — все курсы; «глава» — спецформа начисления); /vb_staff_del 123456789 [макс]
  *   /vb_item Блокнот;4;100;notebook — товар: название;цена;остаток[;фото]; /vb_item_del 3
+ *   /vb_audit                   — сверка журнала и два CSV: журнал целиком и итоги по картам (решение 168)
  * В логах — только числа.
  */
-import { Composer, InlineKeyboard } from "grammy";
+import { decodeText } from "../../text/decode.js";
+import { Composer, InlineKeyboard, InputFile } from "grammy";
 import type { BotContext } from "../context.js";
 import { httpsBase } from "../../http/publicUrl.js";
 import { esc } from "../../schedule/format.js";
@@ -22,6 +24,7 @@ import { findGroup } from "../../schedule/groups.js";
 import { logger } from "../../logger.js";
 import { VB_PHOTOS } from "../../vishbank/assets.js";
 import { vishenok } from "../../vishbank/rules.js";
+import { auditCaption } from "../../vishbank/service.js";
 
 export const vishbankHandlers = new Composer<BotContext>();
 
@@ -52,10 +55,11 @@ const adminOnly = vishbankHandlers.filter((ctx) => ctx.isAdmin);
 
 const HELP = [
   "🍒 <b>ВИШБанк</b> — кошелёк премии «ВИШенка»",
-  "Кто есть в общей базе людей (файл «ФИО;телеграм;макс» на сервере), получает карту сам при первом открытии — ничего вносить не нужно.",
+  "Кто есть в общей базе людей (файл «ФИО;телеграм;макс» на сервере), находит карту сам. По id (Telegram или МАКС, человек видит его по /my) карта сразу подтверждена; по нику — ждёт оргкомитет: ник можно сменить, а освободившийся занять.",
   "<code>/vb_open on</code> / <code>off</code> — открыть студентам или закрыть (оргкомитет видит всегда)",
   "<code>/vb_import</code> — <b>необязательно</b>: перенести баллы, набранные до ВИШБанка. Строки <code>ФИО;группа;рейтинг;баланс</code> или файл .csv с подписью /vb_import. Повтор безопасен",
-  "<code>/vb_staff 123456789 2</code> — кто подтверждает заявки 2 курса (id в Telegram, для МАКС допиши «макс»; 0 — все курсы; id — по /my), <code>/vb_staff_del 123456789</code>",
+  "<code>/vb_staff 123456789 2</code> — кто подтверждает заявки 2 курса (id в Telegram, для МАКС допиши «макс»; 0 — все курсы; id — по /my; «глава» в конце — глава комитета со спецформой начисления), <code>/vb_staff_del 123456789</code>",
+  "<code>/vb_audit</code> — аудит: сверка журнала и файлы CSV (журнал всех операций и итоги по картам)",
   `<code>/vb_item Блокнот;4;100;notebook</code> — товар в магазине: название;цена;сколько штук;фото (${VB_PHOTOS.join(", ")}), <code>/vb_item_del 3</code>`,
 ].join("\n");
 
@@ -70,7 +74,7 @@ adminOnly.command("vb", async (ctx) => {
     `Студентам: ${vbIsOpen(ctx.deps.repo) ? "открыт" : "закрыт"} · переводы: ${ctx.deps.config.VB_TRANSFERS ? `включены, до ${ctx.deps.config.VB_TRANSFER_LIMIT} в месяц` : "выключены (VB_TRANSFERS)"}`,
     `Счетов: ${s.members}, привязано: ${s.linked}, ждут подтверждения: ${s.pendingLinks}`,
     `Заявок ждут: ${s.pendingClaims} · мерч к выдаче: ${s.booked} · товаров: ${s.items}`,
-    `Оргкомитет: ${s.staff.length ? s.staff.map((x) => `<code>${x.userId}</code> (${x.course ? `${x.course} курс` : "все"})`).join(", ") : "никого — заявки идут админам"}`,
+    `Оргкомитет: ${s.staff.length ? s.staff.map((x) => `<code>${x.userId}</code> (${x.course ? `${x.course} курс` : "все"}${x.head ? ", глава" : ""})`).join(", ") : "никого — заявки идут админам"}`,
     base ? `Адрес для кабинета МАКС: <code>${esc(base)}/vb</code>` : "⚠️ Нет HTTPS-адреса (PUBLIC_URL): мини-приложение не откроется.",
   ];
   const kb = vbOpenKeyboard(ctx.deps);
@@ -110,7 +114,8 @@ adminOnly.on("message:document", async (ctx, next) => {
     if (!file.file_path) throw new Error("no path");
     const res = await fetch(`https://api.telegram.org/file/bot${ctx.deps.config.BOT_TOKEN}/${file.file_path}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    await runImport(ctx, new TextDecoder("utf-8").decode(await res.arrayBuffer()).replace(/^﻿/, ""));
+    // Русский Excel сохраняет CSV в Windows-1251 — иначе вместо ФИО «������».
+    await runImport(ctx, decodeText(new Uint8Array(await res.arrayBuffer())));
   } catch (err) {
     logger.warn({ err: (err as Error).name }, "вишбанк: файл импорта не скачан");
     await ctx.reply("Не смог скачать файл. Попробуй ещё раз или пришли строками.");
@@ -125,16 +130,24 @@ function staffUid(ctx: BotContext, id: number, max: boolean): number | null {
   return max ? ctx.deps.repo.knownMaxUid(id) : id;
 }
 const MAX_WORD = /^(?:max|макс)$/i;
+const HEAD_WORD = /^(?:глава|head)$/i;
 
 adminOnly.command("vb_staff", async (ctx) => {
   const bank = ctx.deps.vishbank;
-  const m = /^\s*(\d{3,20})\s+(\d)(?:\s+(\S+))?\s*$/.exec(String(ctx.match ?? ""));
-  if (!bank || !m || (m[3] && !MAX_WORD.test(m[3]))) return void (await ctx.reply("<code>/vb_staff 123456789 2</code> — id в Telegram и курс (0 — все курсы).\n<code>/vb_staff 123456789 2 макс</code> — id в МАКС.\nСвой id человек узнаёт командой /my там, где пишет боту.", { parse_mode: "HTML" }));
-  const uid = staffUid(ctx, Number(m[1]), !!m[3]);
+  const m = /^\s*(\d{3,20})\s+(\d)((?:\s+\S+){0,2})\s*$/.exec(String(ctx.match ?? ""));
+  const words = m ? (m[3] ?? "").trim().split(/\s+/).filter(Boolean) : [];
+  const max = words.some((w) => MAX_WORD.test(w));
+  const head = words.some((w) => HEAD_WORD.test(w));
+  if (!bank || !m || words.some((w) => !MAX_WORD.test(w) && !HEAD_WORD.test(w)))
+    return void (await ctx.reply(
+      "<code>/vb_staff 123456789 2</code> — id в Telegram и курс (0 — все курсы).\n<code>/vb_staff 123456789 2 макс</code> — id в МАКС.\n<code>/vb_staff 123456789 0 глава</code> — глава комитета: спецформа начисления (особые категории, любое число).\nСвой id человек узнаёт командой /my там, где пишет боту.",
+      { parse_mode: "HTML" },
+    ));
+  const uid = staffUid(ctx, Number(m[1]), max);
   if (uid == null) return void (await ctx.reply("Этот человек ещё не писал боту в МАКС. Пусть напишет /start, потом повтори."));
-  bank.setStaff(uid, Number(m[2]));
-  logger.info({ course: Number(m[2]), max: !!m[3] }, "вишбанк: оргкомитет");
-  await ctx.reply(`Записал в оргкомитет: ${m[1]}${m[3] ? " (МАКС)" : ""}, ${Number(m[2]) ? `${m[2]} курс` : "все курсы"}. Экран «Оргкомитет» — кнопка 🗂 вверху ВИШБанка.`);
+  bank.setStaff(uid, Number(m[2]), head);
+  logger.info({ course: Number(m[2]), max, head }, "вишбанк: оргкомитет");
+  await ctx.reply(`Записал в оргкомитет${head ? " главой комитета" : ""}: ${m[1]}${max ? " (МАКС)" : ""}, ${Number(m[2]) ? `${m[2]} курс` : "все курсы"}. Экран «Оргкомитет» — кнопка 🗂 вверху ВИШБанка.`);
 });
 
 adminOnly.command("vb_staff_del", async (ctx) => {
@@ -167,4 +180,17 @@ adminOnly.command("vb_item_del", async (ctx) => {
   const id = Number(String(ctx.match ?? "").trim());
   const ok = !!ctx.deps.vishbank && Number.isInteger(id) && ctx.deps.vishbank.hideItem(id);
   await ctx.reply(ok ? "Товар скрыт из магазина (брони остаются)." : "Такого товара нет.");
+});
+
+adminOnly.command("vb_audit", async (ctx) => {
+  const bank = ctx.deps.vishbank;
+  if (!bank) return void (await ctx.reply("ВИШБанк выключен: нет HTTP-сервера."));
+  const r = bank.auditReport();
+  logger.info({ ok: r.ok, problems: r.problems.length, ops: r.stats.ops }, "вишбанк: аудит из бота");
+  const files = bank.auditFiles();
+  for (const [i, f] of files.entries()) await ctx.replyWithDocument(new InputFile(Buffer.from(f.body, "utf8"), f.name), i === files.length - 1 ? { caption: auditCaption(r) } : {});
+  if (r.problems.length) {
+    const list = r.problems.slice(0, 30).map((p) => `${p.level === "error" ? "❗" : "⚠️"} ${esc(p.text)}`);
+    await ctx.reply([...list, r.problems.length > 30 ? `…и ещё ${r.problems.length - 30}` : ""].join("\n").trim(), { parse_mode: "HTML" });
+  }
 });

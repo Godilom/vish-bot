@@ -1,4 +1,5 @@
 import { run } from "@grammyjs/runner";
+import { InputFile } from "grammy";
 import { loadConfig, loadDotEnv } from "./config.js";
 import { logger } from "./logger.js";
 import { openDatabase } from "./db/index.js";
@@ -167,6 +168,20 @@ async function main(): Promise<void> {
       if (!api || !vbDeps) return;
       void api.sendMessage(uid, html, { parse_mode: "HTML", reply_markup: vbOpenKeyboard(vbDeps) }).catch((err: unknown) => logger.debug({ err: String(err).slice(0, 120) }, "вишбанк: уведомление не доставлено"));
     },
+    // Кто за аккаунтом — оргкомитету при подтверждении карты (ник, имя профиля, мессенджер).
+    groupChangedAt: (uid) => repo.groupChangedAt(uid),
+    account: (uid) => {
+      const u = repo.getUser(uid);
+      const where = isMaxChat(uid) ? `МАКС id ${repo.maxIdOf(uid) ?? "?"}` : `Telegram id ${uid}`;
+      return [where, u?.username ? `@${u.username}` : null, u?.firstName ?? null].filter(Boolean).join(" · ");
+    },
+    sendFiles: (uid, files, caption) => {
+      const api = vbDeps?.mainApi;
+      if (!api) return;
+      void (async () => {
+        for (const [i, f] of files.entries()) await api.sendDocument(uid, new InputFile(Buffer.from(f.body, "utf8"), f.name), i === files.length - 1 ? { caption } : {});
+      })().catch((err: unknown) => logger.warn({ err: String(err).slice(0, 120) }, "вишбанк: файлы аудита не доставлены"));
+    },
   });
   const deps: Deps = { config, repo, service, renderer, ask, teachers, webinars, students, known, teacherRegistry, chat, personal, news: null, http: null, inline: false, botUsername: null, pending: new Map(), startedAt: new Date(), max, vishbank };
   vbDeps = deps;
@@ -224,7 +239,10 @@ async function main(): Promise<void> {
           contactEmail: config.CONTACT_EMAIL,
           calendarPush,
           vishbank,
-          vbWhoIs: (platform, user) => (platform === "max" ? known.byMax(user.id, user.username) : known.byUsername(user.username))?.name ?? null,
+          vbWhoIs: (platform, user) => {
+            const w = platform === "max" ? known.byMaxWho(user.id, user.username) : known.byTelegram(user.id, user.username);
+            return w ? { fio: w.person.name, byId: w.byId } : null;
+          },
           maxBotToken: config.MAX_BOT_TOKEN,
           // Слайды приходят с отдельного сервера записи; рассылку делает бот.
           onSlides: (deck) => void notifier.sendSlideDeck(deck).catch((err: unknown) => logger.warn({ err: String(err) }, "рассылка слайдов не удалась")),

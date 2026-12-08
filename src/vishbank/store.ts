@@ -3,12 +3,15 @@
  * мерч, заказы, оргкомитет. Отдельный класс поверх той же базы, чтобы не
  * раздувать Repo (см. docs/TECH_DEBT.md). Журнал только дописывается.
  */
-import { randomInt } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import type { Db } from "../db/index.js";
 import { nowIso } from "../db/index.js";
 
+/** Ключ для сравнения без учёта регистра и «ё» — в JS: lower() в SQLite кириллицу не понимает. */
+const foldKey = (s: string): string => s.trim().toLocaleLowerCase("ru").replace(/ё/g, "е");
+
 export type LinkState = "none" | "pending" | "confirmed";
-export type OpKind = "import" | "earn" | "penalty" | "spend" | "refund" | "transfer_out" | "transfer_in";
+export type OpKind = "import" | "earn" | "penalty" | "fix" | "spend" | "refund" | "transfer_out" | "transfer_in";
 export type ClaimState = "pending" | "approved" | "rejected";
 export type OrderState = "booked" | "issued" | "cancelled";
 
@@ -19,6 +22,8 @@ export interface Member {
   cardNo: string;
   userId: number | null;
   linkState: LinkState;
+  /** Завёл сам («Меня нет в списке»), а не из таблицы премии или базы людей. */
+  selfMade: boolean;
 }
 
 export interface Op {
@@ -33,6 +38,19 @@ export interface Op {
   ref: string | null;
   actorId: number | null;
   createdAt: string;
+  /** Отпечаток строки (решение 168); null — строка записана мимо бота или до цепочки. */
+  hash: string | null;
+}
+
+/**
+ * Отпечаток строки журнала: SHA-256 от отпечатка предыдущей строки и полей этой.
+ * Поправить или удалить строку в базе руками — значит порвать цепочку дальше,
+ * а пересчитать цепочку — значит разойтись с отпечатками, которые уже ушли
+ * оргкомитету в Telegram вместе с аудитом.
+ */
+export function opHash(prev: string, o: Omit<Op, "id" | "hash">): string {
+  const payload = JSON.stringify([prev, o.memberId, o.year, o.kind, o.balance, o.rating, o.category, o.title, o.ref, o.actorId, o.createdAt]);
+  return createHash("sha256").update(payload).digest("hex");
 }
 
 export interface Claim {
@@ -79,8 +97,9 @@ interface MemberRow {
   card_no: string;
   user_id: number | null;
   link_state: string;
+  self_made?: number;
 }
-const toMember = (r: MemberRow): Member => ({ id: r.id, fio: r.fio, groupKey: r.group_key, cardNo: r.card_no, userId: r.user_id, linkState: r.link_state === "confirmed" ? "confirmed" : r.link_state === "pending" ? "pending" : "none" });
+const toMember = (r: MemberRow): Member => ({ id: r.id, fio: r.fio, groupKey: r.group_key, cardNo: r.card_no, userId: r.user_id, linkState: r.link_state === "confirmed" ? "confirmed" : r.link_state === "pending" ? "pending" : "none", selfMade: r.self_made === 1 });
 
 interface OpRow {
   id: number;
@@ -94,8 +113,9 @@ interface OpRow {
   ref: string | null;
   actor_id: number | null;
   created_at: string;
+  hash?: string | null;
 }
-const toOp = (r: OpRow): Op => ({ id: r.id, memberId: r.member_id, year: r.year, kind: r.kind as OpKind, balance: r.balance, rating: r.rating, category: r.category, title: r.title, ref: r.ref, actorId: r.actor_id, createdAt: r.created_at });
+const toOp = (r: OpRow): Op => ({ id: r.id, memberId: r.member_id, year: r.year, kind: r.kind as OpKind, balance: r.balance, rating: r.rating, category: r.category, title: r.title, ref: r.ref, actorId: r.actor_id, createdAt: r.created_at, hash: r.hash ?? null });
 
 interface ClaimRow {
   id: number;
@@ -149,7 +169,37 @@ export interface NewOp {
 }
 
 export class VbStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db) {
+    this.sealLegacy();
+  }
+
+  /**
+   * Строки, записанные до хэш-цепочки, запечатываются один раз — пока в журнале
+   * нет ни одного отпечатка. Потом строка без отпечатка — повод для аудита, а не для печати.
+   */
+  private sealLegacy(): void {
+    if (this.db.prepare("SELECT 1 FROM vb_ops WHERE hash IS NOT NULL LIMIT 1").get()) return;
+    const rows = (this.db.prepare("SELECT * FROM vb_ops ORDER BY id").all() as OpRow[]).map(toOp);
+    if (!rows.length) return;
+    const upd = this.db.prepare("UPDATE vb_ops SET hash = ? WHERE id = ?");
+    this.tx(() => {
+      let prev = "";
+      for (const o of rows) {
+        prev = opHash(prev, o);
+        upd.run(prev, o.id);
+      }
+    });
+  }
+
+  /** Отпечаток последней строки журнала — «пломба» для оргкомитета. */
+  lastHash(): { id: number; hash: string } | null {
+    return (this.db.prepare("SELECT id, hash FROM vb_ops WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1").get() as { id: number; hash: string } | undefined) ?? null;
+  }
+
+  /** Последний выданный id журнала (AUTOINCREMENT): больше последней строки — значит, хвост удалили. */
+  opsSequence(): number {
+    return (this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'vb_ops'").get() as { seq: number } | undefined)?.seq ?? 0;
+  }
 
   /** Несколько записей разом: перевод — это списание и зачисление, они не должны разойтись. */
   tx<T>(fn: () => T): T {
@@ -203,9 +253,70 @@ export class VbStore {
     }
   }
 
-  addMember(fio: string, groupKey: string): Member {
-    const id = this.db.prepare("INSERT INTO vb_members (fio, group_key, card_no, created_at) VALUES (?, ?, ?, ?)").run(fio, groupKey, this.freeCardNo(), nowIso()).lastInsertRowid;
+  addMember(fio: string, groupKey: string, selfMade = false): Member {
+    const id = this.db.prepare("INSERT INTO vb_members (fio, group_key, card_no, created_at, self_made) VALUES (?, ?, ?, ?, ?)").run(fio, groupKey, this.freeCardNo(), nowIso(), selfMade ? 1 : 0).lastInsertRowid;
     return this.member(id)!;
+  }
+
+  /** Удалить карту, которую человек завёл сам и которую оргкомитет не подтвердил: только если по ней ничего не было. */
+  dropSelfMade(memberId: number): boolean {
+    if (this.db.prepare("SELECT 1 FROM vb_ops WHERE member_id = ? LIMIT 1").get(memberId)) return false;
+    if (this.db.prepare("SELECT 1 FROM vb_orders WHERE member_id = ? LIMIT 1").get(memberId)) return false;
+    return this.tx(() => {
+      this.db.prepare("DELETE FROM vb_claims WHERE member_id = ? AND state = 'pending'").run(memberId);
+      return this.db.prepare("DELETE FROM vb_members WHERE id = ? AND self_made = 1 AND link_state <> 'confirmed'").run(memberId).changes > 0;
+    });
+  }
+
+  /** Весь список оргкомитета разом — без запроса на каждого человека в рейтинге. */
+  staffIds(): Set<number> {
+    return new Set((this.db.prepare("SELECT user_id FROM vb_staff").all() as Array<{ user_id: number }>).map((r) => r.user_id));
+  }
+
+  /** Итоги года по направлениям и обмены — SQL по всему году, без предела в 100 строк. */
+  yearBreakdown(memberId: number, year: number): { byCategory: Record<string, number>; spent: number } {
+    const rows = this.db.prepare("SELECT COALESCE(category, 'other') AS c, SUM(rating) AS r FROM vb_ops WHERE member_id = ? AND year = ? AND kind IN ('earn', 'import') GROUP BY 1").all(memberId, year) as Array<{ c: string; r: number }>;
+    const spent = (this.db.prepare("SELECT COALESCE(SUM(-balance), 0) AS s FROM vb_ops WHERE member_id = ? AND year = ? AND kind IN ('spend', 'refund')").get(memberId, year) as { s: number }).s;
+    return { byCategory: Object.fromEntries(rows.filter((r) => r.r > 0).map((r) => [r.c, r.r])), spent: Math.max(0, spent) };
+  }
+
+  hasNonce(key: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM vb_nonces WHERE key = ?").get(key);
+  }
+
+  markNonce(key: string): void {
+    this.db.prepare("INSERT INTO vb_nonces (key, created_at) VALUES (?, ?)").run(key, nowIso());
+  }
+
+  /** Строка журнала по номеру. */
+  op(id: number): Op | null {
+    const r = this.db.prepare("SELECT * FROM vb_ops WHERE id = ?").get(id) as OpRow | undefined;
+    return r ? toOp(r) : null;
+  }
+
+  /** Сколько уже исправлено по строке начисления (сумма «исправлений» со ссылкой на неё). */
+  fixedOf(opId: number): number {
+    return (this.db.prepare("SELECT COALESCE(SUM(-rating), 0) AS s FROM vb_ops WHERE kind = 'fix' AND ref = ?").get(`fix:${opId}`) as { s: number }).s;
+  }
+
+  /**
+   * Сколько штраф и исправления «недосписали» с баланса (баланса не хватило),
+   * за вычетом того, что уже удержано из возвратов брони. Это удерживается
+   * из следующего возврата, иначе штраф обходится отменой брони.
+   */
+  balanceDebt(memberId: number, year: number): number {
+    const short = (this.db.prepare("SELECT COALESCE(SUM(balance - rating), 0) AS s FROM vb_ops WHERE member_id = ? AND year = ? AND kind IN ('penalty', 'fix')").get(memberId, year) as { s: number }).s;
+    const held = (this.db.prepare("SELECT COALESCE(SUM(o.price - v.balance), 0) AS s FROM vb_ops v JOIN vb_orders o ON v.ref = 'order:' || o.id WHERE v.member_id = ? AND v.year = ? AND v.kind = 'refund'").get(memberId, year) as { s: number }).s;
+    return Math.max(0, short - held);
+  }
+
+  /** Похожая заявка уже есть (ждёт или одобрена): тот же день и уровень/вид или та же ссылка. */
+  similarClaim(memberId: number, eventDate: string, level: string, proof: string): Claim | null {
+    const key = foldKey(proof);
+    const r = (this.db.prepare("SELECT * FROM vb_claims WHERE member_id = ? AND state <> 'rejected' ORDER BY id DESC").all(memberId) as ClaimRow[]).find(
+      (c) => (c.event_date === eventDate && c.level === level) || (!!c.proof && foldKey(c.proof) === key),
+    );
+    return r ? toClaim(r) : null;
   }
 
   setLink(memberId: number, userId: number | null, state: LinkState): void {
@@ -218,9 +329,12 @@ export class VbStore {
 
   // ---- журнал ----
   addOp(op: NewOp): number {
+    const row = { memberId: op.memberId, year: op.year, kind: op.kind, balance: op.balance, rating: op.rating, category: op.category ?? null, title: op.title ?? null, ref: op.ref ?? null, actorId: op.actorId ?? null, createdAt: nowIso() };
+    // Отпечаток прошлой строки — в той же синхронной записи: другой записи между ними не будет.
+    const prev = (this.db.prepare("SELECT hash FROM vb_ops ORDER BY id DESC LIMIT 1").get() as { hash: string | null } | undefined)?.hash ?? "";
     return this.db
-      .prepare("INSERT INTO vb_ops (member_id, year, kind, balance, rating, category, title, ref, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(op.memberId, op.year, op.kind, op.balance, op.rating, op.category ?? null, op.title ?? null, op.ref ?? null, op.actorId ?? null, nowIso()).lastInsertRowid;
+      .prepare("INSERT INTO vb_ops (member_id, year, kind, balance, rating, category, title, ref, actor_id, created_at, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(row.memberId, row.year, row.kind, row.balance, row.rating, row.category, row.title, row.ref, row.actorId, row.createdAt, opHash(prev, row)).lastInsertRowid;
   }
 
   totals(memberId: number, year: number): { balance: number; rating: number } {
@@ -232,6 +346,11 @@ export class VbStore {
   ratings(year: number): Map<number, number> {
     const rows = this.db.prepare("SELECT member_id AS id, SUM(rating) AS r FROM vb_ops WHERE year = ? GROUP BY member_id").all(year) as Array<{ id: number; r: number }>;
     return new Map(rows.map((x) => [x.id, x.r]));
+  }
+
+  /** Начисления человека за год (для «Исправить»), новые сверху. */
+  earnOps(memberId: number, year: number, limit = 30): Op[] {
+    return (this.db.prepare("SELECT * FROM vb_ops WHERE member_id = ? AND year = ? AND kind IN ('earn', 'import') ORDER BY id DESC LIMIT ?").all(memberId, year, limit) as OpRow[]).map(toOp);
   }
 
   ops(memberId: number, year: number, limit = 100): Op[] {
@@ -282,7 +401,8 @@ export class VbStore {
   }
 
   /** Решение по заявке — только если она ещё ждёт (двое старост не начислят дважды). */
-  decideClaim(id: number, state: "approved" | "rejected", by: number, reason: string | null, points?: number): boolean {
+  decideClaim(id: number, state: "approved" | "rejected", by: number, reason: string | null, points?: number, level?: string): boolean {
+    if (level !== undefined) this.db.prepare("UPDATE vb_claims SET level = ? WHERE id = ? AND state = 'pending'").run(level, id);
     if (points !== undefined) return this.db.prepare("UPDATE vb_claims SET state = ?, reason = ?, decided_by = ?, decided_at = ?, points = ? WHERE id = ? AND state = 'pending'").run(state, reason, by, nowIso(), points, id).changes > 0;
     return this.db.prepare("UPDATE vb_claims SET state = ?, reason = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending'").run(state, reason, by, nowIso(), id).changes > 0;
   }
@@ -299,7 +419,9 @@ export class VbStore {
 
   /** Новый товар или правка того, что с тем же названием. */
   upsertItem(title: string, price: number, stock: number, photo: string | null): Item {
-    const old = (this.db.prepare("SELECT * FROM vb_items WHERE lower(title) = lower(?)").get(title) as ItemRow | undefined) ?? null;
+    // lower() в SQLite без ICU не трогает кириллицу: «Блокнот» и «блокнот» были бы двумя товарами.
+    const key = foldKey(title);
+    const old = (this.db.prepare("SELECT * FROM vb_items").all() as ItemRow[]).find((r) => foldKey(r.title) === key) ?? null;
     if (old) {
       this.db.prepare("UPDATE vb_items SET title = ?, price = ?, stock = ?, photo = COALESCE(?, photo), active = 1 WHERE id = ?").run(title, price, stock, photo, old.id);
       return this.item(old.id)!;
@@ -345,6 +467,19 @@ export class VbStore {
     return (this.db.prepare("SELECT * FROM vb_orders WHERE member_id = ? ORDER BY id DESC LIMIT ?").all(memberId, limit) as OrderRow[]).map(toOrder);
   }
 
+  // ---- для аудита: всё целиком ----
+  allOps(): Op[] {
+    return (this.db.prepare("SELECT * FROM vb_ops ORDER BY id").all() as OpRow[]).map(toOp);
+  }
+
+  allClaims(): Claim[] {
+    return (this.db.prepare("SELECT * FROM vb_claims ORDER BY id").all() as ClaimRow[]).map(toClaim);
+  }
+
+  allOrders(): Order[] {
+    return (this.db.prepare("SELECT * FROM vb_orders ORDER BY id").all() as OrderRow[]).map(toOrder);
+  }
+
   bookedOrders(): Order[] {
     return (this.db.prepare("SELECT * FROM vb_orders WHERE state = 'booked' ORDER BY id").all() as OrderRow[]).map(toOrder);
   }
@@ -360,15 +495,23 @@ export class VbStore {
     return r ? r.course : null;
   }
 
-  setStaff(userId: number, course: number): void {
-    this.db.prepare("INSERT INTO vb_staff (user_id, course, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET course = excluded.course").run(userId, course, nowIso());
+  /** Глава комитета премии: спецформа начисления (решение 170). */
+  staffHead(userId: number): boolean {
+    const r = this.db.prepare("SELECT head FROM vb_staff WHERE user_id = ?").get(userId) as { head: number } | undefined;
+    return !!r?.head;
+  }
+
+  setStaff(userId: number, course: number, head = false): void {
+    this.db
+      .prepare("INSERT INTO vb_staff (user_id, course, head, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET course = excluded.course, head = excluded.head")
+      .run(userId, course, head ? 1 : 0, nowIso());
   }
 
   delStaff(userId: number): boolean {
     return this.db.prepare("DELETE FROM vb_staff WHERE user_id = ?").run(userId).changes > 0;
   }
 
-  staff(): Array<{ userId: number; course: number }> {
-    return (this.db.prepare("SELECT user_id AS userId, course FROM vb_staff ORDER BY course, user_id").all() as Array<{ userId: number; course: number }>);
+  staff(): Array<{ userId: number; course: number; head: boolean }> {
+    return (this.db.prepare("SELECT user_id AS userId, course, head FROM vb_staff ORDER BY course, user_id").all() as Array<{ userId: number; course: number; head: number }>).map((r) => ({ ...r, head: !!r.head }));
   }
 }
