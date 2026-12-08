@@ -765,7 +765,7 @@ section{margin-top:20px}
       h("section", null, h("button", { cls: "btn", onclick: function () {
         // Сначала показать, кому и что: ошибка в цифре не должна закрыть чужой заказ.
         api("issuePeek", { code: code.value }).then(function (p) {
-          return ask("Выдать «" + p.title + "»: " + p.who + ", " + p.group + "?", "Выдать").then(function (ok) { if (ok) return act("issue", { code: code.value, id: p.id }).then(function (r) { if (r) toast("Выдано: " + r.title + " — " + r.who + ". " + r.reminder); }); });
+          return ask("Выдать «" + p.title + "»: " + p.who + ", " + p.group + "?", "Выдать").then(function (ok) { if (ok) return act("issue", { code: code.value, id: p.id }).then(function (r) { if (r) toast("Выдано: " + r.title + " — " + r.who.replace(/\.$/, "") + ". " + r.reminder); }); });
         }).catch(function (e) { haptic("error"); toast(e.message); });
       } }, "Проверить код")),
       st.data.orders.length ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, st.data.orders.map(function (o) {
