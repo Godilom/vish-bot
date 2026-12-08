@@ -121,7 +121,9 @@ export class KnownPeople {
         // «ФИО;телеграм-ник;макс» — третья колонка (МАКС) необязательна, ника может не быть.
         const [rawName, rawHandle, rawMax] = line.split(/[;,\t]/);
         const name = (rawName ?? "").trim();
-        const handle = normalizeHandle(rawHandle);
+        // Вторая колонка: ник Telegram или его числовой id (надёжнее: ник меняют) — id человек видит по /my.
+        const rawTg = String(rawHandle ?? "").trim();
+        const handle = /^\d{5,15}$/.test(rawTg) ? `id:${rawTg}` : normalizeHandle(rawHandle);
         const maxKey = normalizeMax(rawMax);
         if (!name || (!handle && !maxKey) || !/\s/.test(name)) continue;
         const person = { name, firstName: firstNameOf(name), words: nameWords(name) };
@@ -159,6 +161,27 @@ export class KnownPeople {
     this.reloadIfChanged();
     const handle = normalizeHandle(username);
     return handle ? (this.byHandle.get(handle) ?? null) : null;
+  }
+
+  /**
+   * Кто это в Telegram: по числовому id из второй колонки (надёжно) или по нику.
+   * byId — найден по id: ник можно сменить, а освободившийся занять.
+   */
+  byTelegram(userId: number | null | undefined, username?: string | null): { person: KnownPerson; byId: boolean } | null {
+    this.reloadIfChanged();
+    const byId = userId != null ? this.byHandle.get(`id:${userId}`) : undefined;
+    if (byId) return { person: byId, byId: true };
+    const p = this.byUsername(username);
+    return p ? { person: p, byId: false } : null;
+  }
+
+  /** Кто это в МАКС: по id пользователя МАКС или по нику из третьей колонки; byId — найден по id. */
+  byMaxWho(maxId: number | null | undefined, username?: string | null): { person: KnownPerson; byId: boolean } | null {
+    this.reloadIfChanged();
+    const byId = maxId != null ? this.byMaxKey.get(`id:${maxId}`) : undefined;
+    if (byId) return { person: byId, byId: true };
+    const p = this.byMax(null, username);
+    return p ? { person: p, byId: false } : null;
   }
 
   /** Кто это в МАКС: по id пользователя МАКС или по нику из третьей колонки. */

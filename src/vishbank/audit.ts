@@ -16,6 +16,7 @@
  *  - хэш-цепочка: отпечаток каждой строки сходится, номера строк идут без дыр, хвост не срезан.
  */
 import { opHash, type Claim, type Member, type Op, type Order } from "./store.js";
+import { categoryOf, HEAD_AWARD_MAX, levelOf } from "./rules.js";
 
 export type AuditLevel = "error" | "warn";
 
@@ -31,7 +32,7 @@ export interface AuditResult {
   /** Отпечаток последней строки — сверить с прошлым аудитом в чате. */
   seal: { id: number; hash: string } | null;
   problems: AuditProblem[];
-  stats: { ops: number; members: number; earned: number; penalties: number; spent: number; refunded: number; transferred: number; balance: number; rating: number };
+  stats: { ops: number; members: number; earned: number; penalties: number; fixes: number; spent: number; refunded: number; transferred: number; balance: number; rating: number };
 }
 
 export interface AuditInput {
@@ -41,11 +42,13 @@ export interface AuditInput {
   orders: Order[];
   /** Может ли этот человек начислять: админ или оргкомитет сейчас. */
   canAward: (userId: number) => boolean;
+  /** Глава комитета или админ — для спецначислений (решение 170). */
+  canHead?: (userId: number) => boolean;
   /** Последний выданный номер строки (sqlite_sequence); 0 — неизвестно. */
   sequence?: number;
 }
 
-const KINDS = new Set(["import", "earn", "penalty", "spend", "refund", "transfer_out", "transfer_in"]);
+const KINDS = new Set(["import", "earn", "penalty", "fix", "spend", "refund", "transfer_out", "transfer_in"]);
 const MAX_PROBLEMS = 200;
 
 export function auditLedger(a: AuditInput): AuditResult {
@@ -57,10 +60,12 @@ export function auditLedger(a: AuditInput): AuditResult {
   const claims = new Map(a.claims.map((c) => [c.id, c]));
   const orders = new Map(a.orders.map((o) => [o.id, o]));
   const claimOps = new Map<number, number>();
+  const byId = new Map(a.ops.map((o) => [o.id, o]));
+  const fixed = new Map<number, number>();
   const spendOps = new Map<number, number>();
   const refundOps = new Map<number, number>();
   const totals = new Map<string, { b: number; r: number; inbound: number }>();
-  const stats = { ops: a.ops.length, members: a.members.length, earned: 0, penalties: 0, spent: 0, refunded: 0, transferred: 0, balance: 0, rating: 0 };
+  const stats = { ops: a.ops.length, members: a.members.length, earned: 0, penalties: 0, fixes: 0, spent: 0, refunded: 0, transferred: 0, balance: 0, rating: 0 };
   const card = (id: number) => members.get(id)?.cardNo ?? `счёт ${id}`;
 
   // Хэш-цепочка: правка строки рвёт её отпечаток, удаление — номера и отпечаток следующей.
@@ -99,7 +104,7 @@ export function auditLedger(a: AuditInput): AuditResult {
     const ref = o.ref ?? "";
     const refId = Number(ref.split(":")[1]);
 
-    if (o.kind !== "earn" && o.kind !== "import" && o.kind !== "penalty" && o.rating !== 0) add("error", o.id, `Строка ${o.id} (${o.kind}): меняет рейтинг на ${o.rating}, а должна только баланс.`);
+    if (o.kind !== "earn" && o.kind !== "import" && o.kind !== "penalty" && o.kind !== "fix" && o.rating !== 0) add("error", o.id, `Строка ${o.id} (${o.kind}): меняет рейтинг на ${o.rating}, а должна только баланс.`);
 
     switch (o.kind) {
       case "earn":
@@ -113,6 +118,18 @@ export function auditLedger(a: AuditInput): AuditResult {
         stats.penalties -= o.rating;
         if (o.rating >= 0 || o.balance > 0 || -o.balance > -o.rating) add("error", o.id, `Строка ${o.id}: штраф должен снимать рейтинг и не больше того с баланса (баланс ${o.balance}, рейтинг ${o.rating}).`);
         break;
+      case "fix": {
+        stats.fixes -= o.rating;
+        if (o.rating >= 0 || o.balance > 0 || -o.balance > -o.rating) add("error", o.id, `Строка ${o.id}: исправление должно снимать рейтинг и не больше того с баланса.`);
+        const src = ref.startsWith("fix:") ? byId.get(refId) : undefined;
+        if (!src || (src.kind !== "earn" && src.kind !== "import") || src.memberId !== o.memberId) add("error", o.id, `Строка ${o.id}: исправление без своего начисления.`);
+        else {
+          const sum = (fixed.get(src.id) ?? 0) - o.rating;
+          fixed.set(src.id, sum);
+          if (sum > src.rating) add("error", o.id, `Строка ${o.id}: по начислению ${src.id} исправлено ${sum}, а начислено было ${src.rating}.`);
+        }
+        break;
+      }
       case "spend":
         stats.spent -= o.balance;
         break;
@@ -145,18 +162,30 @@ export function auditLedger(a: AuditInput): AuditResult {
         if (c.points !== o.rating) add("error", o.id, `Строка ${o.id}: по заявке ${refId} одобрено ${c.points}, а начислено ${o.rating}.`);
       }
     }
+    // Начисление оргкомитетом по виду деятельности — в вилке Приложения № 1;
+    // особые категории — только спецформой главы комитета (решение 170).
+    if (o.kind === "earn" && ref.startsWith("level:")) {
+      const lvl = levelOf(ref.slice(6));
+      if (!lvl) add("error", o.id, `Строка ${o.id}: вид деятельности «${ref.slice(6)}» неизвестен.`);
+      else if (o.rating < lvl.points || o.rating > lvl.max) add("error", o.id, `Строка ${o.id}: «${lvl.short}» — от ${lvl.points} до ${lvl.max}, а начислено ${o.rating}.`);
+    }
+    if (o.kind === "earn" && o.category && categoryOf(o.category)?.special && ref.startsWith("level:")) add("error", o.id, `Строка ${o.id}: особая категория не через спецформу главы комитета.`);
+    if (o.kind === "earn" && ref === "head" && o.rating > HEAD_AWARD_MAX) add("error", o.id, `Строка ${o.id}: спецначисление ${o.rating} — больше ${HEAD_AWARD_MAX}.`);
     if (o.kind === "spend" || o.kind === "refund") {
       const ord = ref.startsWith("order:") ? orders.get(refId) : undefined;
       if (!ord) add("error", o.id, `Строка ${o.id}: ${o.kind === "spend" ? "обмен" : "возврат"} без заказа.`);
       else {
         (o.kind === "spend" ? spendOps : refundOps).set(ord.id, ((o.kind === "spend" ? spendOps : refundOps).get(ord.id) ?? 0) + 1);
         if (ord.memberId !== o.memberId) add("error", o.id, `Строка ${o.id}: заказ ${ord.id} чужой.`);
-        if (Math.abs(o.balance) !== ord.price || (o.kind === "spend") !== o.balance < 0) add("error", o.id, `Строка ${o.id}: по заказу ${ord.id} цена ${ord.price}, а в журнале ${o.balance}.`);
+        // Возврат может быть меньше цены: из него удерживается штраф, которому не хватило баланса.
+        const okSum = o.kind === "spend" ? o.balance === -ord.price : o.balance >= 0 && o.balance <= ord.price;
+        if (!okSum) add("error", o.id, `Строка ${o.id}: по заказу ${ord.id} цена ${ord.price}, а в журнале ${o.balance}.`);
       }
     }
 
     // Кто провёл.
-    if ((o.kind === "earn" || o.kind === "penalty") && o.actorId !== null) {
+    if ((o.kind === "earn" || o.kind === "penalty" || o.kind === "fix") && o.actorId !== null) {
+      if (o.kind === "earn" && o.ref === "head" && a.canHead && !a.canHead(o.actorId)) add("warn", o.id, `Строка ${o.id}: спецначисление провёл ${o.actorId} — сейчас не глава комитета и не админ.`);
       if (!a.canAward(o.actorId)) add("warn", o.id, `Строка ${o.id}: провёл ${o.actorId} — сейчас не в оргкомитете и не админ (мог выйти из оргкомитета позже).`);
       if (o.kind === "earn" && m && m.userId !== null && m.userId === o.actorId) add("error", o.id, `Строка ${o.id}: начислил сам себе (карта ${card(o.memberId)}).`);
     }
@@ -185,7 +214,7 @@ export function auditLedger(a: AuditInput): AuditResult {
 }
 
 const CSV_HEAD = ["строка", "когда (UTC)", "учебный год", "вид", "карта", "ФИО", "группа", "баланс", "рейтинг", "направление", "за что / кому", "основание", "провёл (id)", "отпечаток"];
-const KIND_RU: Record<string, string> = { import: "перенос", earn: "начисление", penalty: "штраф", spend: "обмен", refund: "возврат", transfer_out: "перевод: ушло", transfer_in: "перевод: пришло" };
+const KIND_RU: Record<string, string> = { import: "перенос", earn: "начисление", penalty: "штраф", fix: "исправление", spend: "обмен", refund: "возврат", transfer_out: "перевод: ушло", transfer_in: "перевод: пришло" };
 
 function cell(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
