@@ -715,3 +715,42 @@ describe("ВИШБанк: исправления по ревью (решение
     expect(vbApi(bank, auth, { initData: sign(TG, 1), op: "approve", id: true }, NOW)).toMatchObject({ status: 400, json: { error: expect.stringMatching(/обнови/) } });
   });
 });
+
+describe("ВИШБанк: спецформа главы комитета (решение 170)", () => {
+  it("обычный член оргкомитета начисляет только по виду деятельности в вилке; особые категории — только глава", () => {
+    const { bank, store } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;0;0", 1, find);
+    const ivan = store.allMembers()[0]!;
+    store.setStaff(600, 0);
+    expect(() => bank.award({ uid: 600 }, { member: ivan.id, points: 50, category: "social", title: "Просто так" })).toThrow(/только у главы/);
+    expect(() => bank.award({ uid: 600 }, { member: ivan.id, points: 3, level: "helper", category: "social" })).toThrow(/Приложение № 1/);
+    expect(() => bank.award({ uid: 600 }, { member: ivan.id, points: 2, level: "helper", category: "prize" })).toThrow(/направление/);
+    expect(() => bank.award({ uid: 600 }, { member: ivan.id, points: 1, level: "team", category: "social" })).toThrow(/вид деятельности/);
+    expect(bank.award({ uid: 600 }, { member: ivan.id, points: 4, level: "system", category: "social" })).toMatchObject({ points: 4 });
+    const op = store.allOps().at(-1)!;
+    expect(op).toMatchObject({ ref: "level:system", category: "social", title: expect.stringContaining("Системная") });
+    expect((bank.staffState({ uid: 600 }) as { head: boolean }).head).toBe(false);
+  });
+
+  it("глава комитета: особые категории и любое число до предела; аудит это различает", () => {
+    const { bank, store } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;0;0", 1, find);
+    const ivan = store.allMembers()[0]!;
+    store.setStaff(700, 0, true);
+    expect(store.staff()).toEqual([{ userId: 700, course: 0, head: true }]);
+    expect((bank.staffState({ uid: 700 }) as { head: boolean; categories: Array<{ id: string }> }).categories.map((c) => c.id)).toEqual(expect.arrayContaining(["achievement", "prize", "vish"]));
+    expect(bank.award({ uid: 700 }, { member: ivan.id, points: 15, category: "prize", title: "Розыгрыш в канале" })).toMatchObject({ points: 15 });
+    expect(bank.award({ uid: 700 }, { member: ivan.id, points: 7, category: "achievement", title: "Призёр олимпиады" })).toMatchObject({ points: 7 });
+    expect(() => bank.award({ uid: 700 }, { member: ivan.id, points: 101, category: "prize", title: "Опечатка" })).toThrow(/Не больше 100/);
+    expect(store.totals(ivan.id, 2026)).toEqual({ balance: 22, rating: 22 });
+    expect(bank.auditReport().ok).toBe(true);
+    // Сняли с главы — его спецначисления остаются, но аудит предупреждает.
+    store.setStaff(700, 0, false);
+    expect(bank.auditReport().problems.some((p) => /спецначисление провёл/.test(p.text))).toBe(true);
+    // Строку по виду деятельности вне вилки аудит считает ошибкой.
+    store.addOp({ memberId: ivan.id, year: 2026, kind: "earn", balance: 9, rating: 9, category: "social", title: "x", ref: "level:helper", actorId: 700 });
+    expect(bank.auditReport().problems.some((p) => p.level === "error" && /Помощь/.test(p.text))).toBe(true);
+    // Студент в заявке особые категории не выбирает.
+    expect((bank.state({ uid: 9 }) as { categories: Array<{ id: string }> }).categories.map((c) => c.id)).not.toContain("prize");
+  });
+});

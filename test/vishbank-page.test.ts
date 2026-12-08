@@ -30,6 +30,15 @@ function sign(userId: number): string {
   return new URLSearchParams({ ...fields, hash }).toString();
 }
 
+async function pickIvan(p: Awaited<ReturnType<typeof openPage>>): Promise<void> {
+  const q = [...p.doc.querySelectorAll("input")].find((i) => i.getAttribute("placeholder") === "Фамилия")! as unknown as HTMLInputElement;
+  q.value = "Иван";
+  q.dispatchEvent(new p.w.Event("input") as unknown as Event);
+  await p.until(() => p.text().includes("Иванов Иван Иванович"), "поиск студента");
+  p.button("Иванов Иван Иванович").click();
+  await p.until(() => p.text().includes("Другой"), "выбран студент");
+}
+
 function bankSetup() {
   const db = openDatabase(":memory:");
   const repo = new Repo(db);
@@ -128,7 +137,37 @@ describe("ВИШБанк: страница (DOM)", () => {
     expect(p.text()).not.toMatch(/\bcreative\b/);
   });
 
-  it("оргкомитет: двойной тап по «Провести» начисляет один раз", async () => {
+  it("оргкомитет: двойной тап по «Начислить» начисляет один раз, спецформы у обычного члена нет", async () => {
+    const { bank, user, store, find } = bankSetup();
+    bank.importRows("Иванов Иван Иванович;12-25;0;0", 1, find);
+    store.setStaff(600, 0);
+    user(600, "виш-12-25");
+    bank.linkNew({ uid: 600 }, "Членов Член");
+    bank.confirmLink({ uid: 1 }, store.memberByUser(600)!.id, true);
+    const p = await openPage(bank, 600);
+    p.button("Оргкомитет").click();
+    await p.until(() => p.text().includes("Заявки"), "экран оргкомитета");
+    p.button("Начислить").click();
+    await p.until(() => p.text().includes("За что"), "форма начисления");
+    expect(p.text()).not.toContain("Спецформа");
+    await pickIvan(p);
+    p.button("Помощь +1–2").click();
+    await p.until(() => p.text().includes("Направление"), "вид выбран");
+    p.button(/^\+2$/).click();
+    await p.until(() => p.text().includes("Начислить +2"), "выбрано +2");
+    const go = p.button("Начислить +2");
+    go.click();
+    go.click();
+    await p.until(() => (p.calls.award ?? 0) >= 1 && !p.text().includes("Другой"), "начисление прошло");
+    const ivan = store.allMembers().find((m) => m.fio.startsWith("Иванов"))!;
+    expect(store.totals(ivan.id, 2026)).toEqual({ balance: 2, rating: 2 });
+    expect(p.calls.award).toBe(1);
+    const op = store.allOps().find((o) => o.memberId === ivan.id && o.kind === "earn")!;
+    expect(op.ref).toBe("level:helper");
+    expect(op.title).toContain("Помощь");
+  });
+
+  it("спецформа главы комитета: особая категория и любое число", async () => {
     const { bank, user, store, find } = bankSetup();
     bank.importRows("Иванов Иван Иванович;12-25;0;0", 1, find);
     user(1, "виш-12-25");
@@ -138,23 +177,22 @@ describe("ВИШБанк: страница (DOM)", () => {
     p.button("Оргкомитет").click();
     await p.until(() => p.text().includes("Заявки"), "экран оргкомитета");
     p.button("Начислить").click();
-    await p.until(() => p.text().includes("Провести"), "форма начисления");
-    const q = [...p.doc.querySelectorAll("input")].find((i) => i.getAttribute("placeholder") === "Фамилия")! as unknown as HTMLInputElement;
-    q.value = "Иван";
-    q.dispatchEvent(new p.w.Event("input") as unknown as Event);
-    await p.until(() => p.text().includes("Иванов Иван Иванович"), "поиск студента");
-    p.button("Иванов Иван Иванович").click();
-    await p.until(() => p.text().includes("Другой"), "выбран студент");
-    const title = [...p.doc.querySelectorAll("input")].find((i) => (i.getAttribute("placeholder") ?? "").startsWith("Волонтёр"))! as unknown as HTMLInputElement;
-    title.value = "Помощь на дне открытых дверей";
-    title.dispatchEvent(new p.w.Event("input") as unknown as Event);
-    const go = p.button("Провести");
-    go.click();
-    go.click();
+    await p.until(() => p.text().includes("Спецформа"), "вкладка главы");
+    p.button("Спецформа").click();
+    await p.until(() => p.text().includes("Розыгрыш"), "спецформа");
+    await pickIvan(p);
+    p.button("Розыгрыш").click();
+    const n = [...p.doc.querySelectorAll("input")].find((i) => (i.getAttribute("placeholder") ?? "").startsWith("Например, 10"))! as unknown as HTMLInputElement;
+    n.value = "15";
+    n.dispatchEvent(new p.w.Event("input") as unknown as Event);
+    const t = [...p.doc.querySelectorAll("input")].find((i) => (i.getAttribute("placeholder") ?? "").startsWith("Победитель"))! as unknown as HTMLInputElement;
+    t.value = "Победитель розыгрыша";
+    t.dispatchEvent(new p.w.Event("input") as unknown as Event);
+    [...p.doc.querySelectorAll("button.btn")].find((b) => b.textContent === "Начислить")!.dispatchEvent(new p.w.Event("click") as unknown as Event);
     await p.until(() => (p.calls.award ?? 0) >= 1 && !p.text().includes("Другой"), "начисление прошло");
     const ivan = store.allMembers().find((m) => m.fio.startsWith("Иванов"))!;
-    expect(store.totals(ivan.id, 2026)).toEqual({ balance: 2, rating: 2 });
-    expect(p.calls.award).toBe(1);
+    const op = store.allOps().find((o) => o.memberId === ivan.id && o.kind === "earn")!;
+    expect(op).toMatchObject({ rating: 15, category: "prize", ref: "head" });
   });
 
   it("перевод: сумма не больше баланса", async () => {

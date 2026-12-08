@@ -16,6 +16,7 @@
  *  - хэш-цепочка: отпечаток каждой строки сходится, номера строк идут без дыр, хвост не срезан.
  */
 import { opHash, type Claim, type Member, type Op, type Order } from "./store.js";
+import { categoryOf, HEAD_AWARD_MAX, levelOf } from "./rules.js";
 
 export type AuditLevel = "error" | "warn";
 
@@ -41,6 +42,8 @@ export interface AuditInput {
   orders: Order[];
   /** Может ли этот человек начислять: админ или оргкомитет сейчас. */
   canAward: (userId: number) => boolean;
+  /** Глава комитета или админ — для спецначислений (решение 170). */
+  canHead?: (userId: number) => boolean;
   /** Последний выданный номер строки (sqlite_sequence); 0 — неизвестно. */
   sequence?: number;
 }
@@ -159,6 +162,15 @@ export function auditLedger(a: AuditInput): AuditResult {
         if (c.points !== o.rating) add("error", o.id, `Строка ${o.id}: по заявке ${refId} одобрено ${c.points}, а начислено ${o.rating}.`);
       }
     }
+    // Начисление оргкомитетом по виду деятельности — в вилке Приложения № 1;
+    // особые категории — только спецформой главы комитета (решение 170).
+    if (o.kind === "earn" && ref.startsWith("level:")) {
+      const lvl = levelOf(ref.slice(6));
+      if (!lvl) add("error", o.id, `Строка ${o.id}: вид деятельности «${ref.slice(6)}» неизвестен.`);
+      else if (o.rating < lvl.points || o.rating > lvl.max) add("error", o.id, `Строка ${o.id}: «${lvl.short}» — от ${lvl.points} до ${lvl.max}, а начислено ${o.rating}.`);
+    }
+    if (o.kind === "earn" && o.category && categoryOf(o.category)?.special && ref.startsWith("level:")) add("error", o.id, `Строка ${o.id}: особая категория не через спецформу главы комитета.`);
+    if (o.kind === "earn" && ref === "head" && o.rating > HEAD_AWARD_MAX) add("error", o.id, `Строка ${o.id}: спецначисление ${o.rating} — больше ${HEAD_AWARD_MAX}.`);
     if (o.kind === "spend" || o.kind === "refund") {
       const ord = ref.startsWith("order:") ? orders.get(refId) : undefined;
       if (!ord) add("error", o.id, `Строка ${o.id}: ${o.kind === "spend" ? "обмен" : "возврат"} без заказа.`);
@@ -173,6 +185,7 @@ export function auditLedger(a: AuditInput): AuditResult {
 
     // Кто провёл.
     if ((o.kind === "earn" || o.kind === "penalty" || o.kind === "fix") && o.actorId !== null) {
+      if (o.kind === "earn" && o.ref === "head" && a.canHead && !a.canHead(o.actorId)) add("warn", o.id, `Строка ${o.id}: спецначисление провёл ${o.actorId} — сейчас не глава комитета и не админ.`);
       if (!a.canAward(o.actorId)) add("warn", o.id, `Строка ${o.id}: провёл ${o.actorId} — сейчас не в оргкомитете и не админ (мог выйти из оргкомитета позже).`);
       if (o.kind === "earn" && m && m.userId !== null && m.userId === o.actorId) add("error", o.id, `Строка ${o.id}: начислил сам себе (карта ${card(o.memberId)}).`);
     }

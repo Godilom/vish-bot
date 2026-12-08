@@ -489,15 +489,23 @@ export class VbStore {
     return r ? r.course : null;
   }
 
-  setStaff(userId: number, course: number): void {
-    this.db.prepare("INSERT INTO vb_staff (user_id, course, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET course = excluded.course").run(userId, course, nowIso());
+  /** Глава комитета премии: спецформа начисления (решение 170). */
+  staffHead(userId: number): boolean {
+    const r = this.db.prepare("SELECT head FROM vb_staff WHERE user_id = ?").get(userId) as { head: number } | undefined;
+    return !!r?.head;
+  }
+
+  setStaff(userId: number, course: number, head = false): void {
+    this.db
+      .prepare("INSERT INTO vb_staff (user_id, course, head, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET course = excluded.course, head = excluded.head")
+      .run(userId, course, head ? 1 : 0, nowIso());
   }
 
   delStaff(userId: number): boolean {
     return this.db.prepare("DELETE FROM vb_staff WHERE user_id = ?").run(userId).changes > 0;
   }
 
-  staff(): Array<{ userId: number; course: number }> {
-    return (this.db.prepare("SELECT user_id AS userId, course FROM vb_staff ORDER BY course, user_id").all() as Array<{ userId: number; course: number }>);
+  staff(): Array<{ userId: number; course: number; head: boolean }> {
+    return (this.db.prepare("SELECT user_id AS userId, course, head FROM vb_staff ORDER BY course, user_id").all() as Array<{ userId: number; course: number; head: number }>).map((r) => ({ ...r, head: !!r.head }));
   }
 }
