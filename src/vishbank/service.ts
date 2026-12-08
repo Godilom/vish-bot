@@ -22,6 +22,7 @@ import {
   NOMINATIONS,
   normName,
   PENALTY_MONTH_SHARE,
+  HEAD_AWARD_MAX,
   PENDING_CLAIMS_LIMIT,
   pointsLabel,
   semesterStartIso,
@@ -54,6 +55,8 @@ export interface VbDeps {
   groupOfFio?: (fio: string) => string | null;
   /** Кто за аккаунтом — для оргкомитета при подтверждении карты: «Telegram @ник · Имя». */
   account?: (userId: number) => string | null;
+  /** Когда человек сменил уже выбранную группу в боте (ISO); null — не менял. */
+  groupChangedAt?: (userId: number) => string | null;
   /** Файлы человеку в бот (аудит: журнал и итоги в CSV). */
   sendFiles?: (userId: number, files: Array<{ name: string; body: string }>, caption: string) => void;
   now?: () => number;
@@ -164,7 +167,7 @@ export class VishBank {
     }
     const common = {
       levels: LEVELS.map((l) => ({ ...l, label: pointsLabel(l) })),
-      categories: CATEGORIES.filter((c) => !c.staff),
+      categories: CATEGORIES.filter((c) => !c.special),
       nominations: NOMINATIONS,
       staff: this.staffScope(v.uid) !== null,
       transfers: { enabled: this.d.transfers, limit: this.d.transferMonthLimit },
@@ -383,7 +386,7 @@ export class VishBank {
     if (problem) throw new VbError(problem);
     const cat = categoryOf(String(body.category ?? ""));
     const lvl = levelOf(String(body.level ?? ""));
-    if (!cat || cat.staff || !lvl || !lvl.claim) throw new VbError("Выбери направление и за что баллы.");
+    if (!cat || cat.special || !lvl || !lvl.claim) throw new VbError("Выбери направление и за что баллы.");
     const proof = String(body.proof ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
     if (proof.length < 5) throw new VbError("Добавь подтверждение: ссылку на пост или фото, или кто из организаторов подтвердит.");
     const same = this.d.store.similarClaim(m.id, date, lvl.id, proof);
@@ -484,6 +487,22 @@ export class VishBank {
 
   // ---------- оргкомитет ----------
 
+  /**
+   * Сменил группу в боте за последние 30 дней — дата (YYYY-MM-DD), иначе null.
+   * Сменить группу, чтобы найти себя в чужом списке премии, — обход проверки:
+   * оргкомитет видит это рядом с привязкой.
+   */
+  private recentGroupChange(uid: number | null): string | null {
+    const at = uid === null ? null : (this.d.groupChangedAt?.(uid) ?? null);
+    if (!at || this.now() - Date.parse(at) > 30 * 24 * 60 * 60 * 1000) return null;
+    return todayIso(Date.parse(at));
+  }
+
+  /** Глава комитета премии (или админ бота): спецформа — особые категории и любое число Вишенок. */
+  isHead(uid: number): boolean {
+    return this.d.isAdmin(uid) || this.d.store.staffHead(uid);
+  }
+
   private scopeOrThrow(v: Viewer): number {
     const s = this.staffScope(v.uid);
     if (s === null) throw new VbError("Это экран оргкомитета премии.");
@@ -508,7 +527,7 @@ export class VishBank {
     const links = this.d.store
       .pendingLinks()
       .filter((m) => this.inScope(scope, m))
-      .map((m) => ({ id: m.id, who: m.fio, group: this.groupTitle(m.groupKey), account: m.userId !== null ? (this.d.account?.(m.userId) ?? `id ${m.userId}`) : null, selfMade: m.selfMade }));
+      .map((m) => ({ id: m.id, who: m.fio, group: this.groupTitle(m.groupKey), account: m.userId !== null ? (this.d.account?.(m.userId) ?? `id ${m.userId}`) : null, selfMade: m.selfMade, groupChanged: this.recentGroupChange(m.userId) }));
     const items = new Map(this.d.store.items(true).map((i) => [i.id, i]));
     const orders = this.d.store
       .bookedOrders()
@@ -519,7 +538,7 @@ export class VishBank {
       .groups()
       .filter((g) => scope === 0 || g.course === scope)
       .map((g) => ({ key: g.key, title: g.title, course: g.course }));
-    return { scope, claims, links, orders, groups, levels: LEVELS.map((l) => ({ ...l, label: pointsLabel(l) })), categories: CATEGORIES, penalty: { share: PENALTY_MONTH_SHARE } };
+    return { scope, head: this.isHead(v.uid), headMax: HEAD_AWARD_MAX, claims, links, orders, groups, levels: LEVELS.map((l) => ({ ...l, label: pointsLabel(l) })), categories: CATEGORIES, penalty: { share: PENALTY_MONTH_SHARE } };
   }
 
   /** Одобрить заявку. points — для видов деятельности с вилкой (1–2): число в её пределах; без него — минимум. */
@@ -625,19 +644,46 @@ export class VishBank {
     return { found };
   }
 
-  /** Начисление или штраф без заявки. points > 0 — начисление, < 0 — штраф (п. 3.11, предел — п. 3.12). */
-  award(v: Viewer, body: { member?: unknown; points?: unknown; category?: unknown; title?: unknown; nonce?: unknown }): Json {
+  /**
+   * Начисление или штраф без заявки (п. 3.11, предел штрафа — п. 3.12).
+   * points < 0 — штраф. points > 0 — по виду деятельности из Приложения № 1
+   * (level, число в его вилке, обычное направление) — так начисляет любой член
+   * оргкомитета. Без level — спецформа главы комитета: любая категория, включая
+   * особые («Мероприятие ВИШ», «Достижение», «Розыгрыш»), от 1 до HEAD_AWARD_MAX.
+   */
+  award(v: Viewer, body: { member?: unknown; points?: unknown; level?: unknown; category?: unknown; title?: unknown; nonce?: unknown }): Json {
     const scope = this.scopeOrThrow(v);
     const nonce = this.nonce(v, body.nonce);
     if (nonce && this.d.store.hasNonce(nonce)) throw new VbError("Это уже проведено.");
     const m = this.d.store.member(Number(body.member));
     if (!m || !this.inScope(scope, m)) throw new VbError("Студент не найден.");
     const points = Number(body.points);
-    if (!Number.isInteger(points) || points === 0 || Math.abs(points) > 50) throw new VbError("Сколько ВИШенок? От −50 до 50, не 0.");
-    const title = String(body.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
-    if (title.length < 3) throw new VbError(points > 0 ? "За что начисляем?" : "Причина штрафа?");
+    if (!Number.isInteger(points) || points === 0) throw new VbError("Сколько Вишенок?");
+    if (points < -50) throw new VbError("Штраф — не больше 50 за раз.");
+    let title = String(body.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    // По виду деятельности подробности необязательны: в истории будет его название.
+    if (title.length < 3 && !(points > 0 && body.level)) throw new VbError(points > 0 ? "За что начисляем?" : "Причина штрафа?");
     if (points > 0 && this.organizer(m)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1 Положения).");
-    const cat = points > 0 ? (categoryOf(String(body.category ?? ""))?.id ?? "other") : null;
+    let cat: string | null = null;
+    let ref: string | null = null;
+    if (points > 0) {
+      const c = categoryOf(String(body.category ?? ""));
+      const lvlRaw = String(body.level ?? "");
+      if (lvlRaw) {
+        const lvl = levelOf(lvlRaw);
+        if (!lvl || lvl.id === "team") throw new VbError("Выбери, за что: вид деятельности из Приложения № 1.");
+        if (points < lvl.points || points > lvl.max) throw new VbError(`«${lvl.short}» — ${pointsLabel(lvl).slice(1)} ${vishenok(lvl.max)} (Приложение № 1).`);
+        if (!c || c.special) throw new VbError("Выбери направление.");
+        ref = `level:${lvl.id}`;
+        if (title.length < 3) title = lvl.title;
+      } else {
+        if (!this.isHead(v.uid)) throw new VbError("Начисление без вида деятельности — только у главы комитета. Выбери, за что.");
+        if (!c) throw new VbError("Выбери категорию.");
+        if (points > HEAD_AWARD_MAX) throw new VbError(`Не больше ${HEAD_AWARD_MAX} за раз — если нужно больше, проведи двумя строками.`);
+        ref = "head";
+      }
+      cat = c.id;
+    }
     const year = this.year();
     let delta = points;
     this.d.store.tx(() => {
@@ -646,7 +692,7 @@ export class VishBank {
         const t = this.d.store.totals(m.id, year);
         // Вычтенное «возвращается в банк» (п. 3.13); баланс ниже нуля не уходит.
         this.d.store.addOp({ memberId: m.id, year, kind: "penalty", balance: -Math.min(-delta, Math.max(0, t.balance)), rating: delta, title, actorId: v.uid });
-      } else this.d.store.addOp({ memberId: m.id, year, kind: "earn", balance: points, rating: points, category: cat, title, actorId: v.uid });
+      } else this.d.store.addOp({ memberId: m.id, year, kind: "earn", balance: points, rating: points, category: cat, title, ref, actorId: v.uid });
       if (nonce) this.d.store.markNonce(nonce);
     });
     logger.info({ member: m.id, points: delta }, "вишбанк: ручное начисление");
@@ -755,6 +801,7 @@ export class VishBank {
       claims: this.d.store.allClaims(),
       orders: this.d.store.allOrders(),
       canAward: (uid) => this.staffScope(uid) !== null,
+      canHead: (uid) => this.isHead(uid),
       sequence: this.d.store.opsSequence(),
     });
     return { ...r, year: this.year() };
@@ -800,7 +847,7 @@ export class VishBank {
     return m ? this.d.store.totals(m.id, this.year()).balance : null;
   }
 
-  adminSummary(): { members: number; linked: number; pendingLinks: number; pendingClaims: number; booked: number; items: number; staff: Array<{ userId: number; course: number }> } {
+  adminSummary(): { members: number; linked: number; pendingLinks: number; pendingClaims: number; booked: number; items: number; staff: Array<{ userId: number; course: number; head: boolean }> } {
     const all = this.d.store.allMembers();
     return {
       members: all.length,
@@ -813,8 +860,8 @@ export class VishBank {
     };
   }
 
-  setStaff(userId: number, course: number): void {
-    this.d.store.setStaff(userId, course);
+  setStaff(userId: number, course: number, head = false): void {
+    this.d.store.setStaff(userId, course, head);
   }
 
   delStaff(userId: number): boolean {

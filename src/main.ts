@@ -169,6 +169,7 @@ async function main(): Promise<void> {
       void api.sendMessage(uid, html, { parse_mode: "HTML", reply_markup: vbOpenKeyboard(vbDeps) }).catch((err: unknown) => logger.debug({ err: String(err).slice(0, 120) }, "вишбанк: уведомление не доставлено"));
     },
     // Кто за аккаунтом — оргкомитету при подтверждении карты (ник, имя профиля, мессенджер).
+    groupChangedAt: (uid) => repo.groupChangedAt(uid),
     account: (uid) => {
       const u = repo.getUser(uid);
       const where = isMaxChat(uid) ? `МАКС id ${repo.maxIdOf(uid) ?? "?"}` : `Telegram id ${uid}`;
