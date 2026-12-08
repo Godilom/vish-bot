@@ -45,8 +45,21 @@ async function getText(url: string, timeoutMs = 30_000): Promise<string> {
     dispatcher: agent(),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${safeUrl(url)}`);
-  return res.text();
+  // Страница новостей — сотни килобайт; больше MAX_PAGE_BYTES не читаем, чтобы
+  // чужой сервер не мог залить память бота.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (res.body) {
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      size += chunk.byteLength;
+      if (size > MAX_PAGE_BYTES) throw new Error(`too large: ${safeUrl(url)}`);
+      chunks.push(chunk);
+    }
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
+
+const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 
 export function htmlToText(html: string): string {
   return decodeEntities(
@@ -202,7 +215,7 @@ async function fetchTildaFeed(pageUrl: string, html: string): Promise<FetchedPos
       const id = `tilda:${p.uid}`;
       if (seen.has(id)) continue;
       seen.add(id);
-      const link = p.url ? (p.url.startsWith("http") ? p.url : `${origin}${p.url.startsWith("/") ? "" : "/"}${p.url}`) : pageUrl;
+      const link = p.url ? (/^https?:\/\//i.test(p.url) ? p.url : `${origin}${p.url.startsWith("/") ? "" : "/"}${p.url}`) : pageUrl;
       const body = [htmlToText(p.descr ?? ""), htmlToText(p.text ?? "")].filter((x) => x.trim()).join("\n\n");
       const title = p.title?.trim() ?? "";
       const text = title && !body.startsWith(title) ? `${title}\n\n${body}` : body || title;

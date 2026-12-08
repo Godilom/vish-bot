@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   const cfg = loadConfig();
   const claude = new Claude(cfg);
   const history = new History(cfg.historyTurns, cfg.historyTtlMin * 60_000);
-  const usage = new Usage(cfg.dailyLimit, Date.now, cfg.dailyFileLimit);
+  const usage = new Usage(cfg.dailyLimit, Date.now, { dailyFileLimit: cfg.dailyFileLimit, dailyGlobalLimit: cfg.dailyGlobalLimit, file: cfg.usageFile });
   const bot = new Bot(cfg.botToken);
   const busy = new Set<number>();
 
@@ -48,7 +48,7 @@ async function main(): Promise<void> {
     if (!cfg.adminIds.has(ctx.from.id)) return;
     const u = usage.today();
     await ctx.reply(
-      `Сегодня (${u.day}): ${u.requests} ответов, ${u.users} чел.\n` +
+      `Сегодня (${u.day}): ${u.requests} ответов, ${u.users} чел.${u.globalLimit ? ` Общий потолок: ${u.globalLimit}.` : ""}\n` +
         `Токены: вход ${u.inputTokens}, выход ${u.outputTokens}\n` +
         `≈ $${costUsd(u.inputTokens, u.outputTokens).toFixed(4)}`,
     );
@@ -67,6 +67,10 @@ async function main(): Promise<void> {
     // Одно сообщение за раз: пока бот думает, второе не тратит деньги.
     if (busy.has(chatId)) {
       await ctx.reply("Ещё думаю над прошлым вопросом, подожди пару секунд.");
+      return;
+    }
+    if (usage.globalLeft(admin) <= 0) {
+      await ctx.reply("На сегодня бот уже ответил всем, кому мог: общий дневной лимит исчерпан. Продолжим завтра.");
       return;
     }
     if (usage.left(userId, admin) <= 0) {
@@ -96,7 +100,7 @@ async function main(): Promise<void> {
         blocks.push(loaded);
       }
       const r = await claude.reply(history.get(chatId), question, blocks);
-      usage.record(userId, r.inputTokens, r.outputTokens, Boolean(file));
+      usage.record(userId, r.inputTokens, r.outputTokens, Boolean(file), admin);
       log("reply", { user: userId, file: file ? file.label.split(":")[0] ?? "file" : "none", in: r.inputTokens, out: r.outputTokens, ms: Date.now() - started, cut: r.cut, refused: r.refused });
       const text = replyText(r);
       // Сам файл в историю не кладём — только пометку: иначе каждый следующий вопрос оплачивал бы его снова.

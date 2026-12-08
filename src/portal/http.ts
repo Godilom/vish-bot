@@ -98,6 +98,8 @@ const OUTAGE_MAX_MS = 10 * 60_000;
 export class PortalHttp {
   private readonly cookies = new Map<string, string>();
   private readonly dispatcher: Dispatcher;
+  /** Чужие хосты (фото на CDN после редиректа): обычные корневые сертификаты, не приколотые к порталу. */
+  private readonly foreignDispatcher: Dispatcher;
   private readonly minGapMs: number;
   private readonly timeoutMs: number;
   private readonly userAgent: string;
@@ -116,6 +118,7 @@ export class PortalHttp {
     this.dispatcher = opts.proxyUrl
       ? new ProxyAgent({ uri: opts.proxyUrl, requestTls: tls, connectTimeout: 15_000 })
       : new Agent({ connect: { ...tls, timeout: 15_000 } });
+    this.foreignDispatcher = opts.proxyUrl ? new ProxyAgent({ uri: opts.proxyUrl, connectTimeout: 15_000 }) : new Agent({ connect: { timeout: 15_000 } });
     this.minGapMs = opts.minGapMs ?? 900;
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.userAgent = opts.userAgent ?? "vish-bot/0.1 (+telegram schedule bot; contact via bot admin)";
@@ -253,7 +256,7 @@ export class PortalHttp {
             },
             body: init.body,
             redirect: "manual",
-            dispatcher: this.dispatcher,
+            dispatcher: init.anonymous ? this.foreignDispatcher : this.dispatcher,
             signal: AbortSignal.timeout(this.timeoutMs),
           });
           if (!init.anonymous) this.storeCookies(res.headers);
@@ -292,7 +295,9 @@ export class PortalHttp {
         }
       }
       // Все попытки упали по сети — портал лежит: следующие запросы ответят сразу.
-      if (isNetworkError(lastError)) this.markDown(lastError);
+      // Только сам портал: сбой чужого хоста (фото на CDN) — не повод
+      // объявлять лежащим всё расписание.
+      if (isNetworkError(lastError) && !init.anonymous) this.markDown(lastError);
       throw lastError instanceof Error ? lastError : new PortalHttpError(String(lastError));
     };
     const next = this.queue.then(run, run);

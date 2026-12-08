@@ -4,7 +4,7 @@ import { openDatabase } from "../src/db/index.js";
 import { Repo } from "../src/db/repo.js";
 import { loadConfig } from "../src/config.js";
 import { CalendarPush } from "../src/calendar/push.js";
-import { YandexCalendarClient, parseCalendars } from "../src/calendar/yandex.js";
+import { YandexCalendarClient, davUrl, parseCalendars } from "../src/calendar/yandex.js";
 import { createHttpServer } from "../src/http/server.js";
 import { oauthResultPage } from "../src/http/sitePages.js";
 import { icsUid } from "../src/schedule/ics.js";
@@ -206,3 +206,15 @@ describe("прямая запись в Яндекс", () => {
 
 const servers: Server[] = [];
 afterAll(() => servers.forEach((s) => s.close()));
+
+describe("davUrl: токен Яндекса уходит только на caldav.yandex.ru", () => {
+  it("путь и полный адрес Яндекса — один и тот же запрос", () => {
+    expect(davUrl("/calendars/u/vish-1/e.ics")).toBe("https://caldav.yandex.ru/calendars/u/vish-1/e.ics");
+    expect(davUrl("https://caldav.yandex.ru/calendars/u/vish-1/e.ics")).toBe("https://caldav.yandex.ru/calendars/u/vish-1/e.ics");
+  });
+  it("чужой хост или http — ошибка, а не запрос с токеном", () => {
+    expect(() => davUrl("https://evil.example/calendars/")).toThrow(/foreign_dav_host/);
+    expect(() => davUrl("http://caldav.yandex.ru/calendars/")).toThrow(/foreign_dav_host/);
+    expect(() => davUrl("//evil.example/x")).toThrow(/foreign_dav_host/);
+  });
+});

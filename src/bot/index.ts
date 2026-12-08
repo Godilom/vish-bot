@@ -1,4 +1,4 @@
-import { Bot, GrammyError, HttpError, session } from "grammy";
+import { Bot, GrammyError, HttpError } from "grammy";
 import { autoRetry } from "@grammyjs/auto-retry";
 import type { BotContext, Deps } from "./context.js";
 import { clearPending, takePending, TEXT_PENDING } from "./context.js";
@@ -60,8 +60,6 @@ export function createBot(deps: Deps): Bot<BotContext> {
 
   // Меню человека — с первым его сообщением, если поменялось (menuRefresh.ts).
   bot.api.config.use(menuRefresher(deps.repo));
-
-  bot.use(session({ initial: () => ({}) }));
 
   // Attach deps and the user record to every update.
   bot.use(async (ctx, next) => {

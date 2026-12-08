@@ -36,6 +36,16 @@ describe("портал лежит по сети", () => {
     expect(describePortalError(second)).toMatch(/недоступен по сети/);
   }, 20_000);
 
+  it("сбой чужого хоста (фото на CDN) не объявляет портал лежащим", async () => {
+    const port = await deadPort();
+    const http = new PortalHttp({ minGapMs: 0, timeoutMs: 2000 });
+    // Хост фото — не портал: запрос анонимный, его сбой — только его.
+    const res = await http.getBytesFollow(`http://127.0.0.1:${port}/photo.jpg`, 1000, "tt.chuvsu.ru").catch((e: unknown) => e);
+    expect(isNetworkError(res)).toBe(true);
+    expect(http.downSince).toBeNull();
+    expect(http.unavailable()).toBeNull();
+  }, 20_000);
+
   it("сетевую ошибку админ видит как недоступность портала, а не как TypeError", () => {
     const err = new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
     expect(describePortalError(err)).toBe("портал недоступен по сети (ECONNREFUSED): это не ошибка бота, опрос повторится сам");

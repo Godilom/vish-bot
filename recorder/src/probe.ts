@@ -18,7 +18,7 @@ async function main(): Promise<void> {
   loadDotEnv();
   const cfg = loadConfig();
   const wantJoin = process.argv.includes("join");
-  const portal = new Portal({ proxyUrl: process.env.HTTPS_PROXY });
+  const portal = new Portal({ proxyUrl: process.env.HTTPS_PROXY, roomHosts: cfg.webinarHosts });
   await portal.loginAsGuest();
   const now = mskNow();
   const html = await portal.webinarPage(now.date, cfg.facultyId);

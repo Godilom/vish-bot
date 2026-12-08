@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildRequest } from "../src/claude.js";
 import { loadConfig, parseDotEnv } from "../src/config.js";
@@ -70,6 +73,31 @@ describe("лимит", () => {
     now = Date.parse("2026-11-24T21:00:01Z"); // 00:00 МСК
     expect(moscowDay(now)).toBe("2026-11-25");
     expect(u.left(7)).toBe(2);
+  });
+
+  it("общий потолок на всех, админы его не тратят и он им не мешает", () => {
+    const u = new Usage(10, () => Date.parse("2026-11-24T10:00:00Z"), { dailyGlobalLimit: 2 });
+    u.record(1, 1, 1);
+    u.record(99, 1, 1, false, true);
+    expect(u.globalLeft()).toBe(1);
+    u.record(2, 1, 1);
+    expect(u.globalLeft()).toBe(0);
+    expect(u.globalLeft(true)).toBe(Infinity);
+  });
+
+  it("счётчики дня переживают перезапуск, вчерашние — нет", () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "aibot-")), "usage.json");
+    let now = Date.parse("2026-11-24T10:00:00Z");
+    const a = new Usage(2, () => now, { file, dailyGlobalLimit: 5 });
+    a.record(7, 10, 5);
+    a.record(7, 10, 5);
+    const b = new Usage(2, () => now, { file, dailyGlobalLimit: 5 });
+    expect(b.left(7)).toBe(0);
+    expect(b.globalLeft()).toBe(3);
+    now = Date.parse("2026-11-25T10:00:00Z");
+    const c = new Usage(2, () => now, { file, dailyGlobalLimit: 5 });
+    expect(c.left(7)).toBe(2);
+    expect(c.globalLeft()).toBe(5);
   });
 });
 

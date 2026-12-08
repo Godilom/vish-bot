@@ -76,7 +76,8 @@ async function recordOne(cfg: RecorderConfig, store: AccountStore, general: Gene
     return "retry";
   }
   // Без имени преподавателя: хвост лога попадает в публичный лог деплоя (Actions).
-  log.info({ subject: row.subject, groups: row.groups, profile: join.profile }, "захожу на вебинар");
+  // Хост комнаты — для WEBINAR_HOSTS (белый список адресов BigBlueButton).
+  log.info({ subject: row.subject, groups: row.groups, profile: join.profile, host: new URL(join.url).hostname }, "захожу на вебинар");
   // Заход под учёткой студента — уже проверка «аккаунт жив»: отодвигаем плановую.
   if (join.profile?.startsWith("slot:")) {
     const group = join.profile.slice(5);
@@ -149,7 +150,7 @@ async function main(): Promise<void> {
   loadDotEnv();
   const cfg = loadConfig();
   mkdirSync(cfg.outDir, { recursive: true });
-  const portal = new Portal({ proxyUrl: process.env.HTTPS_PROXY });
+  const portal = new Portal({ proxyUrl: process.env.HTTPS_PROXY, roomHosts: cfg.webinarHosts });
   await portal.loginAsGuest();
   // Слоты студентов и ключ шифрования — рядом со слайдами, в data/.
   const dataDir = dirname(cfg.outDir);
