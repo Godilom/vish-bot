@@ -762,4 +762,16 @@ export const MIGRATIONS: string[] = [
   `,
   // 165: ВИШБанк — когда человек последний раз открывал уведомления (колокольчик).
   `ALTER TABLE vb_members ADD COLUMN seen_at TEXT;`,
+  // 167: ВИШБанк по Положению 2026 — подтверждение к заявке в электронном виде (п. 3.5).
+  `ALTER TABLE vb_claims ADD COLUMN proof TEXT;`,
+  // 168: ВИШБанк — отпечаток строки журнала (хэш-цепочка: SHA-256 от прошлого отпечатка и полей строки).
+  `ALTER TABLE vb_ops ADD COLUMN hash TEXT;`,
+  // 169: ВИШБанк — карта, заведённая самим человеком («Меня нет в списке»): при отказе удаляется,
+  // до подтверждения не попадает в рейтинг и командные начисления.
+  // Ключи повтора: двойной тап по «Провести» в оргкомитете не начисляет дважды.
+  `ALTER TABLE vb_members ADD COLUMN self_made INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE vb_nonces (key TEXT PRIMARY KEY, created_at TEXT NOT NULL);`,
+  // 170: ВИШБанк — глава комитета премии: спецформа начисления (особые категории,
+  // любое число Вишенок). Остальной оргкомитет начисляет по видам деятельности.
+  `ALTER TABLE vb_staff ADD COLUMN head INTEGER NOT NULL DEFAULT 0;`,
 ];

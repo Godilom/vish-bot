@@ -399,7 +399,7 @@ export function createHttpServer(deps: HttpDeps): Server {
     if (!bank) return reply(404, { error: "ВИШБанк выключен" });
     try {
       const body = JSON.parse((await readBody(req, 32 * 1024)).toString("utf8") || "{}") as Record<string, unknown>;
-      const auth = { tgToken: deps.botToken, maxToken: deps.maxBotToken, maxUid: (id: number) => deps.repo.knownMaxUid(id), whoIs: deps.vbWhoIs };
+      const auth = { tgToken: deps.botToken, maxToken: deps.maxBotToken, maxUid: (id: number) => deps.repo.knownMaxUid(id), whoIs: deps.vbWhoIs, isAnon: (uid: number) => deps.repo.getUser(uid)?.anon ?? false };
       const a = authVb(auth, String(body.initData ?? ""), String(body.platform ?? "tg"));
       if (!a.ok) return reply(a.status, { error: a.error });
       const now = Date.now();
