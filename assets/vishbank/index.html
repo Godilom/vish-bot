@@ -752,6 +752,7 @@ section{margin-top:20px}
     return h("div", null, st.data.links.map(function (m) {
       return h("div", { cls: "box", style: "margin-top:10px" }, h("b", { text: m.who }), h("div", { style: "font-size:13px;color:var(--muted)", text: m.group + (m.selfMade ? " · нет в списке премии, завёл сам" : "") }),
         h("div", { style: "font-size:13px;margin-top:6px", text: "Аккаунт: " + (m.account || "неизвестен") }),
+        m.groupChanged ? h("div", { cls: "err", style: "margin-top:6px", text: "Группу в боте сменил " + dateRu(m.groupChanged) + " — проверь, что он правда из " + m.group }) : null,
         h("div", { style: "display:flex;gap:8px;margin-top:12px" },
           h("button", { cls: "btn ghost small", style: "flex:1", onclick: function () { act("confirmLink", { id: m.id, yes: false }, "Отклонено"); } }, "Не он"),
           h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("confirmLink", { id: m.id, yes: true }, "Подтверждено"); } }, "Подтвердить")));

@@ -678,9 +678,20 @@ export class Repo {
     return this.getUser(id)!;
   }
 
+  /** Когда человек последний раз сменил уже выбранную группу (ISO); null — не менял. */
+  groupChangedAt(id: number): string | null {
+    return this.getMeta(`grpat:${id}`);
+  }
+
   updateUser(id: number, patch: Partial<Omit<User, "id" | "createdAt" | "lastSeenAt">>): void {
     const map: Record<string, unknown> = {};
-    if (patch.groupKey !== undefined) map.group_key = patch.groupKey;
+    if (patch.groupKey !== undefined) {
+      map.group_key = patch.groupKey;
+      // Сменил уже выбранную группу — оргкомитет ВИШБанка увидит это рядом с привязкой карты
+      // (сменить группу, чтобы найти себя в чужом списке премии, — обход проверки).
+      const old = this.getUser(id)?.groupKey ?? null;
+      if (old && old !== patch.groupKey) this.setMeta(`grpat:${id}`, nowIso());
+    }
     if (patch.subgroup !== undefined) map.subgroup = patch.subgroup;
     if (patch.format !== undefined) map.format = patch.format;
     if (patch.notifyChanges !== undefined) map.notify_changes = patch.notifyChanges ? 1 : 0;
@@ -1180,7 +1191,10 @@ export class Repo {
         this.db.prepare(sql).run(userId);
       }
       // Метки режима преподавателя («выключил сам», «ждёт выбора себя из тёзок»).
-      this.db.prepare("DELETE FROM meta WHERE key IN (?, ?, ?, ?)").run(`tmode:off:${userId}`, `tmode:welcome:${userId}`, `tmode:fio:${userId}`, `santa:swap:${userId}`);
+      this.db.prepare("DELETE FROM meta WHERE key IN (?, ?, ?, ?, ?)").run(`tmode:off:${userId}`, `tmode:welcome:${userId}`, `tmode:fio:${userId}`, `santa:swap:${userId}`, `grpat:${userId}`);
+      // ВИШБанк: карту отвязываем, журнал vb_ops остаётся (он для аудита и обезличен:
+      // в нём номер карты, а не человек). Вернётся — найдёт карту заново, её подтвердит оргкомитет.
+      this.db.prepare("UPDATE vb_members SET user_id = NULL, link_state = 'none' WHERE user_id = ?").run(userId);
     })();
   }
 

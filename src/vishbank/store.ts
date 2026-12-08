@@ -7,6 +7,9 @@ import { createHash, randomInt } from "node:crypto";
 import type { Db } from "../db/index.js";
 import { nowIso } from "../db/index.js";
 
+/** Ключ для сравнения без учёта регистра и «ё» — в JS: lower() в SQLite кириллицу не понимает. */
+const foldKey = (s: string): string => s.trim().toLocaleLowerCase("ru").replace(/ё/g, "е");
+
 export type LinkState = "none" | "pending" | "confirmed";
 export type OpKind = "import" | "earn" | "penalty" | "fix" | "spend" | "refund" | "transfer_out" | "transfer_in";
 export type ClaimState = "pending" | "approved" | "rejected";
@@ -309,9 +312,10 @@ export class VbStore {
 
   /** Похожая заявка уже есть (ждёт или одобрена): тот же день и уровень/вид или та же ссылка. */
   similarClaim(memberId: number, eventDate: string, level: string, proof: string): Claim | null {
-    const r = this.db
-      .prepare("SELECT * FROM vb_claims WHERE member_id = ? AND state <> 'rejected' AND ((event_date = ? AND level = ?) OR (proof IS NOT NULL AND lower(proof) = lower(?))) ORDER BY id DESC LIMIT 1")
-      .get(memberId, eventDate, level, proof) as ClaimRow | undefined;
+    const key = foldKey(proof);
+    const r = (this.db.prepare("SELECT * FROM vb_claims WHERE member_id = ? AND state <> 'rejected' ORDER BY id DESC").all(memberId) as ClaimRow[]).find(
+      (c) => (c.event_date === eventDate && c.level === level) || (!!c.proof && foldKey(c.proof) === key),
+    );
     return r ? toClaim(r) : null;
   }
 
@@ -415,7 +419,9 @@ export class VbStore {
 
   /** Новый товар или правка того, что с тем же названием. */
   upsertItem(title: string, price: number, stock: number, photo: string | null): Item {
-    const old = (this.db.prepare("SELECT * FROM vb_items WHERE lower(title) = lower(?)").get(title) as ItemRow | undefined) ?? null;
+    // lower() в SQLite без ICU не трогает кириллицу: «Блокнот» и «блокнот» были бы двумя товарами.
+    const key = foldKey(title);
+    const old = (this.db.prepare("SELECT * FROM vb_items").all() as ItemRow[]).find((r) => foldKey(r.title) === key) ?? null;
     if (old) {
       this.db.prepare("UPDATE vb_items SET title = ?, price = ?, stock = ?, photo = COALESCE(?, photo), active = 1 WHERE id = ?").run(title, price, stock, photo, old.id);
       return this.item(old.id)!;
