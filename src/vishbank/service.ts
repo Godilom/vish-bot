@@ -55,6 +55,8 @@ export interface VbDeps {
   groupOfFio?: (fio: string) => string | null;
   /** Кто за аккаунтом — для оргкомитета при подтверждении карты: «Telegram @ник · Имя». */
   account?: (userId: number) => string | null;
+  /** Когда человек сменил уже выбранную группу в боте (ISO); null — не менял. */
+  groupChangedAt?: (userId: number) => string | null;
   /** Файлы человеку в бот (аудит: журнал и итоги в CSV). */
   sendFiles?: (userId: number, files: Array<{ name: string; body: string }>, caption: string) => void;
   now?: () => number;
@@ -485,6 +487,17 @@ export class VishBank {
 
   // ---------- оргкомитет ----------
 
+  /**
+   * Сменил группу в боте за последние 30 дней — дата (YYYY-MM-DD), иначе null.
+   * Сменить группу, чтобы найти себя в чужом списке премии, — обход проверки:
+   * оргкомитет видит это рядом с привязкой.
+   */
+  private recentGroupChange(uid: number | null): string | null {
+    const at = uid === null ? null : (this.d.groupChangedAt?.(uid) ?? null);
+    if (!at || this.now() - Date.parse(at) > 30 * 24 * 60 * 60 * 1000) return null;
+    return todayIso(Date.parse(at));
+  }
+
   /** Глава комитета премии (или админ бота): спецформа — особые категории и любое число Вишенок. */
   isHead(uid: number): boolean {
     return this.d.isAdmin(uid) || this.d.store.staffHead(uid);
@@ -514,7 +527,7 @@ export class VishBank {
     const links = this.d.store
       .pendingLinks()
       .filter((m) => this.inScope(scope, m))
-      .map((m) => ({ id: m.id, who: m.fio, group: this.groupTitle(m.groupKey), account: m.userId !== null ? (this.d.account?.(m.userId) ?? `id ${m.userId}`) : null, selfMade: m.selfMade }));
+      .map((m) => ({ id: m.id, who: m.fio, group: this.groupTitle(m.groupKey), account: m.userId !== null ? (this.d.account?.(m.userId) ?? `id ${m.userId}`) : null, selfMade: m.selfMade, groupChanged: this.recentGroupChange(m.userId) }));
     const items = new Map(this.d.store.items(true).map((i) => [i.id, i]));
     const orders = this.d.store
       .bookedOrders()

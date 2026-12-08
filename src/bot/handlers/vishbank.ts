@@ -15,6 +15,7 @@
  *   /vb_audit                   — сверка журнала и два CSV: журнал целиком и итоги по картам (решение 168)
  * В логах — только числа.
  */
+import { decodeText } from "../../text/decode.js";
 import { Composer, InlineKeyboard, InputFile } from "grammy";
 import type { BotContext } from "../context.js";
 import { httpsBase } from "../../http/publicUrl.js";
@@ -113,7 +114,8 @@ adminOnly.on("message:document", async (ctx, next) => {
     if (!file.file_path) throw new Error("no path");
     const res = await fetch(`https://api.telegram.org/file/bot${ctx.deps.config.BOT_TOKEN}/${file.file_path}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    await runImport(ctx, new TextDecoder("utf-8").decode(await res.arrayBuffer()).replace(/^﻿/, ""));
+    // Русский Excel сохраняет CSV в Windows-1251 — иначе вместо ФИО «������».
+    await runImport(ctx, decodeText(new Uint8Array(await res.arrayBuffer())));
   } catch (err) {
     logger.warn({ err: (err as Error).name }, "вишбанк: файл импорта не скачан");
     await ctx.reply("Не смог скачать файл. Попробуй ещё раз или пришли строками.");
