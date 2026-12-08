@@ -77,25 +77,51 @@ EXTRA=()
 # и set -e молча обрывал деплой между сборкой и запуском контейнера.
 [ -f "$DIR/docker.extra" ] && { read -r -a EXTRA < "$DIR/docker.extra" || true; }
 
-docker rm -f "$NAME" >/dev/null 2>&1 || true
-docker run -d --name "$NAME" --restart unless-stopped --init \
-  ${EXTRA[@]+"${EXTRA[@]}"} \
-  --env-file "$DIR/.env" \
-  -v "$DIR/data:/app/data" \
-  --log-opt max-size=10m --log-opt max-file=3 \
-  "$IMAGE" >/dev/null
+# Контейнер работает не от root (USER в Dockerfile): отдаём ему data/ —
+# слайды, ключ и учётки, созданные прежним root-контейнером.
+mkdir -p "$DIR/data"
+IMG_UID="$(docker run --rm --entrypoint id "$IMAGE" -u 2>/dev/null || echo 0)"
+IMG_GID="$(docker run --rm --entrypoint id "$IMAGE" -g 2>/dev/null || echo 0)"
+if [ "$IMG_UID" != "0" ]; then chown -R "$IMG_UID:$IMG_GID" "$DIR/data"; fi
+
+start_recorder() {
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker run -d --name "$NAME" --restart unless-stopped --init \
+    "$@" \
+    ${EXTRA[@]+"${EXTRA[@]}"} \
+    --env-file "$DIR/.env" \
+    -v "$DIR/data:/app/data" \
+    --log-opt max-size=10m --log-opt max-file=3 \
+    "$IMAGE" >/dev/null
+}
+recorder_ok() {
+  sleep 10
+  running="$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || echo false)"
+  restarts="$(docker inspect -f '{{.RestartCount}}' "$NAME" 2>/dev/null || echo 0)"
+  [ "$running" = "true" ] && [ "$restarts" = "0" ]
+}
+
+start_recorder
+# Не поднялась от обычного пользователя — лог в вывод деплоя и запасной
+# запуск от root, чтобы записи не встали; деплой тогда жёлтый, не зелёный.
+if ! recorder_ok && [ "$IMG_UID" != "0" ]; then
+  echo "⚠️ Записывалка не поднялась от пользователя $IMG_UID — запускаю от root, нужна проверка:" >&2
+  docker logs --tail 30 "$NAME" >&2 || true
+  start_recorder --user 0
+  ROOT_FALLBACK=1
+fi
 docker image prune -f >/dev/null 2>&1 || true
 
 # Упала сразу (нет учётки в .env и т. п.) — деплой красный, причина в логе.
 # Смотрим и на перезапуски: с --restart упавший контейнер тут же поднимается
 # снова и между падениями выглядит «работающим».
-sleep 10
-running="$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || echo false)"
-restarts="$(docker inspect -f '{{.RestartCount}}' "$NAME" 2>/dev/null || echo 0)"
-if [ "$running" != "true" ] || [ "$restarts" != "0" ]; then
+if ! recorder_ok; then
   echo "Записывалка не запустилась:" >&2
   docker logs --tail 30 "$NAME" >&2 || true
   exit 1
 fi
 echo "Записывалка запущена:"
 docker logs --tail 10 "$NAME"
+if [ -n "${ROOT_FALLBACK:-}" ]; then
+  echo "::warning::Записывалка работает от root (запасной запуск): см. лог выше"
+fi

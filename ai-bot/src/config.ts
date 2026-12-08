@@ -28,6 +28,10 @@ export interface Config {
   maxInputChars: number;
   /** Сколько сообщений в сутки (по Москве) можно одному человеку. 0 — без лимита. */
   dailyLimit: number;
+  /** Сколько ответов в сутки всем вместе (админы не считаются). 0 — без общего потолка. */
+  dailyGlobalLimit: number;
+  /** Файл, где переживают рестарт суточные счётчики. */
+  usageFile: string;
   /** Сколько файлов в сутки можно одному человеку (входят и в общий лимит сообщений). 0 — файлы выключены. */
   dailyFileLimit: number;
   /** Самый большой файл, который бот скачает, в мегабайтах (Telegram отдаёт ботам до 20). */
@@ -107,6 +111,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     historyTtlMin: int(env, "AI_HISTORY_TTL_MIN", 30, 1, 24 * 60),
     maxInputChars: int(env, "AI_MAX_INPUT_CHARS", 2000, 100, 20000),
     dailyLimit: int(env, "AI_DAILY_LIMIT", 30, 0, 10000),
+    dailyGlobalLimit: int(env, "AI_DAILY_LIMIT_GLOBAL", 300, 0, 1_000_000),
+    usageFile: env.AI_USAGE_FILE?.trim() || path.resolve(process.cwd(), "usage.json"),
     dailyFileLimit: int(env, "AI_DAILY_FILE_LIMIT", 10, 0, 1000),
     maxFileMb: int(env, "AI_MAX_FILE_MB", 10, 1, 20),
     maxPdfPages: int(env, "AI_MAX_PDF_PAGES", 10, 1, 100),

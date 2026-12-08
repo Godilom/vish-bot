@@ -188,4 +188,21 @@ describe("лимит заявок и /soon", () => {
     // /soon не обнуляет месячный лимит: обе на отзыве и обезличенная rejected_auth считаются, истёкшая — нет.
     expect(r.recRequestsSince(5, "2000-01-01T00:00:00Z")).toBe(3);
   });
+
+  it("forgetUser: календари — токен, события, метки входа и воронка ленты — тоже стираются", () => {
+    const r = repo();
+    r.touchUser(5, "x", "X");
+    r.saveCalLink(5, "google", { tokenEnc: "enc", calendarId: "c", groupKey: null });
+    r.putCalEvent(5, "google", { uid: "u1", eventId: "e1", hash: "h", date: "2026-12-08" });
+    r.addOauthState("st", 5, "yandex");
+    r.noteCalFetch("u:5", "google");
+    r.saveCalLink(6, "google", { tokenEnc: "other", calendarId: "c", groupKey: null });
+    r.forgetUser(5);
+    expect(r.calLink(5, "google")).toBeNull();
+    expect(r.takeOauthState("st", "yandex")).toBeNull();
+    expect(r.calLink(6, "google")).not.toBeNull();
+    const raw = (r as unknown as { db: { prepare: (q: string) => { get: (...a: unknown[]) => unknown } } }).db;
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM cal_events WHERE user_id = ?").get(5)).toEqual({ n: 0 });
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM cal_fetches WHERE owner = ?").get("u:5")).toEqual({ n: 0 });
+  });
 });

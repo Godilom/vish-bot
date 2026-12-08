@@ -32,6 +32,11 @@ export function unzip(file) {
   return out;
 }
 
+/** Числовая сущность XML → символ; битая (больше U+10FFFF) остаётся как есть, а не роняет разбор. */
+function codePoint(n, raw) {
+  return Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : raw;
+}
+
 function findEocd(buf) {
   for (let i = buf.length - 22; i >= 0 && i > buf.length - 22 - 65536; i--) {
     if (buf.readUInt32LE(i) === 0x06054b50) return i;
@@ -46,8 +51,8 @@ export const unescapeXml = (s) =>
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (m, d) => codePoint(Number(d), m))
+    .replace(/&#x([0-9a-f]+);/gi, (m, h) => codePoint(parseInt(h, 16), m))
     .replace(/&amp;/g, "&");
 
 export const textOf = (xml) => [...xml.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((m) => unescapeXml(m[1])).join("");

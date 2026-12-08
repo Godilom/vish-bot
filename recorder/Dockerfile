@@ -16,5 +16,12 @@ COPY src ./src
 RUN npx tsc -p tsconfig.json && npm prune --omit=dev
 ENV NODE_ENV=production
 
+# Не от root: браузер ходит по чужим страницам с флагом --no-sandbox (песочница
+# Chromium в Docker требует лишних прав), так что пусть хотя бы процесс будет
+# обычным пользователем образа playwright (pwuser). Папку data/ на хосте
+# vps-update.sh отдаёт этому пользователю перед запуском.
+RUN mkdir -p /app/data && chown -R pwuser:pwuser /app/data
+USER pwuser
+
 VOLUME ["/app/data"]
 CMD ["node", "dist/main.js"]

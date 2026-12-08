@@ -1,4 +1,4 @@
-import type { Api, Context, SessionFlavor } from "grammy";
+import type { Api, Context } from "grammy";
 import type { Config } from "../config.js";
 import type { Repo, User } from "../db/repo.js";
 import type { ScheduleService } from "../schedule/service.js";
@@ -111,7 +111,7 @@ export interface BotContextFlavor {
   santaBot?: boolean;
 }
 
-export type BotContext = Context & BotContextFlavor & SessionFlavor<Record<string, never>>;
+export type BotContext = Context & BotContextFlavor;
 
 /**
  * Ожидания, которые ждут от человека текст или сообщение. Кнопка нижнего меню

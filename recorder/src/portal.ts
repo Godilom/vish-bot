@@ -47,7 +47,7 @@ export class Portal {
   private lastAt = 0;
   private readonly dispatcher: Dispatcher;
 
-  constructor(private readonly opts: { proxyUrl?: string; timeoutMs?: number } = {}) {
+  constructor(private readonly opts: { proxyUrl?: string; timeoutMs?: number; roomHosts?: string[] } = {}) {
     // Цепочку портала проверяем по закреплённым сертификатам, как бот.
     const tls = { ca: PORTAL_CA_CERTS };
     this.dispatcher = opts.proxyUrl ? new ProxyAgent({ uri: opts.proxyUrl, requestTls: tls, connectTimeout: 15_000 }) : new Agent({ connect: { ...tls, timeout: 15_000 } });
@@ -123,7 +123,10 @@ export class Portal {
       body: new URLSearchParams({ seldate: date, selfac: String(facultyId), pertt: "1" }).toString(),
     });
     if (res.status >= 300 && res.status < 400 && res.location) {
-      const follow = await this.request(new URL(res.location, PORTAL_BASE).toString(), { method: "GET" });
+      const next = new URL(res.location, PORTAL_BASE);
+      // Сессионная кука портала не должна уйти на чужой хост или по http.
+      if (next.origin !== new URL(PORTAL_BASE).origin) throw new Error(`портал перенаправил на чужой адрес: ${next.origin}`);
+      const follow = await this.request(next.toString(), { method: "GET" });
       return follow.body;
     }
     return res.body;
@@ -152,12 +155,50 @@ export class Portal {
     });
     try {
       const data = JSON.parse(res.body) as { mes?: string; url?: string };
-      if (data.mes === "SUCCESS" && data.url && /^https?:\/\//.test(data.url)) return { url: data.url };
+      if (data.mes === "SUCCESS" && data.url && /^https?:\/\//.test(data.url)) {
+        const why = roomUrlRefusal(data.url, this.opts.roomHosts ?? []);
+        return why ? { error: why } : { url: data.url };
+      }
       return { error: (data.mes ?? res.body).toString().replace(/<[^>]+>/g, "").slice(0, 300) };
     } catch {
       return { error: `портал ответил не JSON (${res.status}): ${res.body.slice(0, 200).replace(/\s+/g, " ")}` };
     }
   }
+}
+
+/** Хост — адрес внутренней сети, а не комната вебинара в интернете. */
+function internalHost(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  if (h.includes(":")) return h === "::1" || h === "::" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80") || h.startsWith("::ffff:");
+  return false;
+}
+
+/**
+ * Почему не идём по ссылке на комнату (null — идём). Браузер записывалки
+ * работает рядом с ключом учёток, поэтому во внутреннюю сеть (localhost,
+ * 10.x, 192.168.x, метаданные облака 169.254.x) он не ходит никогда, а если
+ * задан WEBINAR_HOSTS — только на эти хосты и их поддомены.
+ */
+export function roomUrlRefusal(raw: string, allowHosts: string[]): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return "портал дал битую ссылку на комнату";
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return "портал дал ссылку не на веб-страницу";
+  if (url.username || url.password) return "в ссылке на комнату логин и пароль — не идём";
+  const host = url.hostname.toLowerCase();
+  if (internalHost(host)) return `ссылка на комнату ведёт во внутреннюю сеть (${host}) — не идём`;
+  const allow = allowHosts.map((h) => h.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
+  if (allow.length && !allow.some((a) => host === a || host.endsWith(`.${a}`))) return `хост комнаты ${host} не в WEBINAR_HOSTS — не идём`;
+  return null;
 }
 
 /** Итог попытки войти в комнату: ссылка и каким профилем, либо ошибки по каждому профилю. */

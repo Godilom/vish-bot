@@ -113,6 +113,8 @@ export interface RecorderConfig {
   /** Путь к Chromium, если он не там, где ожидает playwright. */
   chromiumPath: string;
   logLevel: string;
+  /** Хосты комнат BigBlueButton (WEBINAR_HOSTS); пусто — любые, кроме внутренней сети. */
+  webinarHosts: string[];
 }
 
 const authOf = (raw: string): AuthMode => (["0", "1", "2", "4"].includes(raw) ? (raw as AuthMode) : "1");
@@ -156,6 +158,7 @@ export function loadConfig(): RecorderConfig {
     headless: str("HEADLESS", "1") !== "0",
     chromiumPath: str("CHROMIUM_PATH"),
     logLevel: str("LOG_LEVEL", "info"),
+    webinarHosts: list("WEBINAR_HOSTS"),
   };
   return cfg;
 }
