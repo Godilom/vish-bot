@@ -319,3 +319,14 @@ describe("calendar feeds", () => {
     expect((await fetch(`http://127.0.0.1:${port}/cal/${token}.ics`, { method: "POST" })).status).toBe(405);
   });
 });
+
+describe("clampHtml: не рвёт сущности и эмодзи", () => {
+  it("обрезка посреди &amp; или эмодзи даёт валидный хвост", async () => {
+    const { clampHtml } = await import("../src/schedule/format.js");
+    const ent = clampHtml("a".repeat(8) + "&amp;b", 10);
+    expect(ent.endsWith("&am")).toBe(false);
+    expect(ent).not.toMatch(/&[a-z]*$/);
+    const emo = clampHtml("a".repeat(9) + "😀b", 10);
+    expect(/[\uD800-\uDBFF]$/.test(emo)).toBe(false);
+  });
+});

@@ -29,3 +29,6 @@ chat-personal.csv.bak
 # Страница статуса: данные в git, сборка и шоты Hallmark — нет
 !status/data/
 status/.hallmark/shots/
+# Счётчики дня ВИШ AI (ai-bot/usage.json) — только на сервере
+usage.json
+usage.json.tmp

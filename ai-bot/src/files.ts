@@ -84,7 +84,27 @@ export function textBlock(fileName: string, text: string, cut: boolean): FileBlo
 export async function downloadTelegramFile(botToken: string, filePath: string, maxBytes: number): Promise<Uint8Array> {
   const res = await fetch(`https://api.telegram.org/file/bot${botToken}/${filePath}`);
   if (!res.ok) throw new Error(`telegram file: HTTP ${res.status}`);
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (buf.byteLength > maxBytes) throw new Error("telegram file: too large");
+  // Размер проверен по file_size до скачивания; здесь — страховка: читаем
+  // потоком и бросаем, как только перевалили за предел.
+  const declared = Number(res.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error("telegram file: too large");
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (res.body) {
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      size += chunk.byteLength;
+      if (size > maxBytes) throw new Error("telegram file: too large");
+      chunks.push(chunk);
+    }
+  }
+  const buf = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    buf.set(c, at);
+    at += c.byteLength;
+  }
   return buf;
 }

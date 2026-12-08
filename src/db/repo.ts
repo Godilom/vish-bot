@@ -1186,6 +1186,16 @@ export class Repo {
         // Долги по ППА — личное: кто что пересдаёт, не должно пережить /soon.
         "DELETE FROM ppa_debts WHERE user_id = ?",
         "DELETE FROM ppa_asked WHERE user_id = ?",
+        // Календари: ключ доступа (refresh-токен Google / токен Яндекса),
+        // соответствия событий и незавершённые входы. Отозвать токен у
+        // провайдера должен вызывающий (CalendarPush.disconnect) до этого.
+        "DELETE FROM cal_links WHERE user_id = ?",
+        "DELETE FROM cal_events WHERE user_id = ?",
+        "DELETE FROM oauth_states WHERE user_id = ?",
+        // Кто забирал личную ленту календаря (воронка /stats).
+        "DELETE FROM cal_fetches WHERE owner = 'u:' || CAST(? AS INTEGER)",
+        // max_users (пара «id МАКС ↔ uid моста») остаётся, как ai_usage: новый
+        // uid после /soon выдал бы свежие лимиты. Имени и ника там нет.
         "DELETE FROM users WHERE id = ?",
       ]) {
         this.db.prepare(sql).run(userId);

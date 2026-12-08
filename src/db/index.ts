@@ -61,7 +61,27 @@ export class Db {
   /** Wrap `fn` in BEGIN/COMMIT; returns a callable like better-sqlite3's `transaction()`. */
   transaction<T>(fn: () => T): () => T {
     return () => {
+      // Вложенный вызов (метод с транзакцией внутри другой транзакции) — точка
+      // сохранения: прямой BEGIN бросил бы «cannot start a transaction within
+      // a transaction». Откат вложенной не трогает внешнюю.
+      if (this.depth > 0) {
+        const sp = `sp${this.depth}`;
+        this.raw.exec(`SAVEPOINT ${sp}`);
+        this.depth++;
+        try {
+          const result = fn();
+          this.raw.exec(`RELEASE ${sp}`);
+          return result;
+        } catch (err) {
+          this.raw.exec(`ROLLBACK TO ${sp}`);
+          this.raw.exec(`RELEASE ${sp}`);
+          throw err;
+        } finally {
+          this.depth--;
+        }
+      }
       this.raw.exec("BEGIN");
+      this.depth++;
       try {
         const result = fn();
         this.raw.exec("COMMIT");
@@ -69,9 +89,12 @@ export class Db {
       } catch (err) {
         this.raw.exec("ROLLBACK");
         throw err;
+      } finally {
+        this.depth--;
       }
     };
   }
+  private depth = 0;
 
   close(): void {
     this.raw.close();

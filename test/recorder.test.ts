@@ -358,3 +358,20 @@ describe("записывалка: проверка учётки через ли�
     expect(matchesGroups(["11-23"], ["ВИШ-11-23(РЗиАЭС)"])).toBe(true);
   });
 });
+
+describe("ссылка на комнату: браузер записывалки не ходит во внутреннюю сеть", () => {
+  it("обычная комната — идём; белый список — только его хосты и поддомены", async () => {
+    const { roomUrlRefusal } = await import("../recorder/src/portal.js");
+    expect(roomUrlRefusal("https://bbb.chuvsu.ru/b/abc?x=1", [])).toBeNull();
+    expect(roomUrlRefusal("https://bbb.chuvsu.ru/b/abc", ["chuvsu.ru"])).toBeNull();
+    expect(roomUrlRefusal("https://evil.example/b", ["chuvsu.ru"])).toMatch(/WEBINAR_HOSTS/);
+    expect(roomUrlRefusal("https://notchuvsu.ru/b", ["chuvsu.ru"])).toMatch(/WEBINAR_HOSTS/);
+  });
+  it("localhost, частные сети, метаданные облака, логин в ссылке — нет", async () => {
+    const { roomUrlRefusal } = await import("../recorder/src/portal.js");
+    for (const u of ["http://localhost:3000/", "http://127.0.0.1/", "http://10.0.0.5/", "http://192.168.1.1/", "http://172.20.0.1/", "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "https://u:p@bbb.chuvsu.ru/"]) {
+      expect(roomUrlRefusal(u, []), u).not.toBeNull();
+    }
+    expect(roomUrlRefusal("ftp://bbb.chuvsu.ru/", [])).not.toBeNull();
+  });
+});

@@ -417,6 +417,10 @@ export function createHttpServer(deps: HttpDeps): Server {
   };
 
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    // Браузер не угадывает тип ответа (JSON или картинка не станут страницей со
+    // скриптом). frame-ancestors не ставим: Telegram Web и МАКС в браузере
+    // открывают /vb и /tma во фрейме со своих доменов.
+    res.setHeader("X-Content-Type-Options", "nosniff");
     // Порт открыт всему интернету: «GET //[» или «GET http://a:b/» Node пропускает,
     // а new URL на них бросает — без этой проверки один такой запрос ронял весь бот.
     let url: URL;
@@ -487,7 +491,7 @@ export function createHttpServer(deps: HttpDeps): Server {
     }
     if ((url.pathname === "/vb" || url.pathname === "/vb/") && deps.vishbank) {
       const page = vbAsset("index.html");
-      if (page) send(200, page.body, page.type, { "Cache-Control": "no-store" });
+      if (page) send(200, page.body, page.type, { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
       else send(500, "vishbank page missing", "text/plain; charset=utf-8");
       return;
     }
@@ -499,7 +503,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       return;
     }
     if (url.pathname === "/tma" && deps.botToken) {
-      send(200, TMA_PAGE, "text/html; charset=utf-8", { "Cache-Control": "no-store" });
+      send(200, TMA_PAGE, "text/html; charset=utf-8", { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
       return;
     }
     const m = /^\/cal\/([A-Za-z0-9_-]{8,64})\.ics$/.exec(url.pathname);

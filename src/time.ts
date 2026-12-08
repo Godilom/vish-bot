@@ -120,7 +120,7 @@ export function fmtDDMMYYYY(date: LocalDate): string {
 
 /** Parse "14.09.2026" or "14.09" (current academic year context) into LocalDate. */
 export function parseRuDate(input: string, today: LocalDate = todayMsk()): LocalDate | null {
-  const m = /^(\d{1,2})[.\/](\d{1,2})(?:[.\/](\d{2,4}))?$/.exec(input.trim());
+  const m = /^(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?$/.exec(input.trim());
   if (!m) return null;
   const d = Number(m[1]);
   const mo = Number(m[2]);

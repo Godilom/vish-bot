@@ -19,6 +19,19 @@ const AUTH_URL = "https://oauth.yandex.ru/authorize";
 const TOKEN_URL = "https://oauth.yandex.ru/token";
 const REVOKE_URL = "https://oauth.yandex.ru/revoke_token";
 export const YANDEX_DAV = "https://caldav.yandex.ru";
+const DAV_ORIGIN = new URL(YANDEX_DAV).origin;
+
+/**
+ * Адрес запроса CalDAV по href из ответа сервера. Сервер может вернуть и путь,
+ * и полный адрес; токен (заголовок Authorization) уходит только на сам
+ * caldav.yandex.ru по https — чужой хост в ответе считаем ошибкой, а не
+ * поводом отдать туда доступ к календарю.
+ */
+export function davUrl(href: string): string {
+  const url = new URL(href, YANDEX_DAV);
+  if (url.origin !== DAV_ORIGIN) throw new CalError("fatal", 0, "foreign_dav_host");
+  return url.toString();
+}
 
 function kindOf(status: number, reason: string): CalErrorKind {
   if (reason === "invalid_grant" || reason === "unauthorized_client" || reason === "invalid_client") return "revoked";
@@ -117,8 +130,7 @@ export class YandexCalendarClient {
   }
 
   private async dav(access: string, method: string, path: string, body?: string, headers: Record<string, string> = {}): Promise<Response> {
-    const url = /^https?:\/\//.test(path) ? path : `${YANDEX_DAV}${path}`;
-    return this.call(url, { method, headers: { Authorization: `OAuth ${access}`, ...(body ? { "Content-Type": "application/xml; charset=utf-8" } : {}), ...headers }, body });
+    return this.call(davUrl(path), { method, headers: { Authorization: `OAuth ${access}`, ...(body ? { "Content-Type": "application/xml; charset=utf-8" } : {}), ...headers }, body });
   }
 
   /** Домашняя папка календарей: current-user-principal → calendar-home-set. */
@@ -178,7 +190,7 @@ export class YandexCalendarClient {
 
   /** Поставить или перезаписать событие (PUT по своему имени файла — повтор не плодит дублей). */
   async putEvent(access: string, href: string, eventId: string, ics: string): Promise<void> {
-    const res = await this.call(`${YANDEX_DAV}${href}${eventId}.ics`, { method: "PUT", headers: { Authorization: `OAuth ${access}`, "Content-Type": "text/calendar; charset=utf-8" }, body: ics });
+    const res = await this.call(davUrl(`${href}${eventId}.ics`), { method: "PUT", headers: { Authorization: `OAuth ${access}`, "Content-Type": "text/calendar; charset=utf-8" }, body: ics });
     if (!res.ok) return fail(res);
     await res.body?.cancel();
   }

@@ -19,6 +19,12 @@ const NODE_FLAGS = ["--disable-warning=ExperimentalWarning"]; // node:sqlite sti
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_DIR = path.join(ROOT, ".runtime");
 const ENTRY = path.join(ROOT, "dist", "main.js");
+// SHA-256 архивов Node по умолчанию (nodejs.org/dist/v22.23.2/SHASUMS256.txt).
+// Своя версия в BOT_NODE_VERSION сверяется с SHASUMS256.txt той же версии.
+const PINNED_SHA256 = {
+  "node-v22.23.2-linux-x64.tar.gz": "b294a556e639d64338823920e5866c21c02741742d2e1529ee1a225c1ec9252a",
+  "node-v22.23.2-linux-arm64.tar.gz": "013b59cfd2819703a6f4a14ab891fc46fc2a4e3f5bcd92de3fb4929b43e35b30",
+};
 
 function versionOk(v) {
   const p = v.replace(/^v/, "").split(".").map(Number);
@@ -37,7 +43,6 @@ function archName() {
 
 function download(url, dest) {
   return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(dest);
     const get = (u, redirects) => {
       https
         .get(u, (res) => {
@@ -47,9 +52,18 @@ function download(url, dest) {
             return;
           }
           if (res.statusCode !== 200) {
+            res.resume();
             reject(new Error(`HTTP ${res.statusCode} for ${u}`));
             return;
           }
+          // Файл открываем только под удачный ответ; оборванная закачка удаляется.
+          const file = fs.createWriteStream(dest);
+          const fail = (err) => {
+            file.destroy();
+            fs.rm(dest, { force: true }, () => reject(err));
+          };
+          res.on("error", fail);
+          file.on("error", fail);
           res.pipe(file);
           file.on("finish", () => file.close(resolve));
         })
@@ -57,6 +71,21 @@ function download(url, dest) {
     };
     get(url, 0);
   });
+}
+
+function sha256File(file) {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+/** Ожидаемый хэш: зашитый для версии по умолчанию, иначе из SHASUMS256.txt релиза. */
+async function expectedSha256(name) {
+  if (PINNED_SHA256[name]) return PINNED_SHA256[name];
+  const sums = path.join(RUNTIME_DIR, `SHASUMS256-${NODE_VERSION}.txt`);
+  await download(`https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt`, sums);
+  const line = fs.readFileSync(sums, "utf8").split("\n").find((l) => l.trim().endsWith(`  ${name}`));
+  fs.rmSync(sums, { force: true });
+  if (!line) throw new Error(`no checksum for ${name} in SHASUMS256.txt`);
+  return line.trim().split(/\s+/)[0];
 }
 
 async function ensureRuntime() {
@@ -68,6 +97,12 @@ async function ensureRuntime() {
   const tar = path.join(RUNTIME_DIR, name);
   console.log(`[launcher] Node ${process.version} is too old, downloading portable Node ${NODE_VERSION}…`);
   await download(`https://nodejs.org/dist/v${NODE_VERSION}/${name}`, tar);
+  const want = await expectedSha256(name);
+  const got = sha256File(tar);
+  if (got !== want) {
+    fs.rmSync(tar, { force: true });
+    throw new Error(`portable Node checksum mismatch for ${name}: got ${got}, want ${want}`);
+  }
   // --no-same-permissions/--touch keep tar from calling utime(), which some hosts forbid.
   execFileSync("tar", ["-xzf", tar, "-C", RUNTIME_DIR, "--touch", "--no-same-owner"]);
   fs.unlinkSync(tar);

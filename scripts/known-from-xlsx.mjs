@@ -57,7 +57,11 @@ function headerColumns(row) {
 
 function registry(file) {
   const out = new Set();
-  for (const line of readFileSync(file, "utf8").split(/\r?\n/).slice(1)) {
+  // Пересохранённый в русском Excel CSV — в CP1251: тогда UTF-8 даёт «�».
+  const buf = readFileSync(file);
+  let text = new TextDecoder("utf-8").decode(buf).replace(/^\uFEFF/, "");
+  if (text.includes("\uFFFD")) text = new TextDecoder("windows-1251").decode(buf);
+  for (const line of text.split(/\r?\n/).slice(1)) {
     const fio = line.split(";")[0]?.trim();
     if (fio) out.add(norm(fio));
   }

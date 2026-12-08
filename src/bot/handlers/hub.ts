@@ -27,6 +27,7 @@ import { showChanges, showOtherGroups } from "./schedule.js";
 import { enterStream } from "./stream.js";
 import { httpsBase } from "../../http/publicUrl.js";
 import { vbMoreButton } from "./vishbank.js";
+import { isMaxChat } from "../../max/store.js";
 
 export const hubHandlers = new Composer<BotContext>();
 
@@ -345,13 +346,28 @@ hubHandlers.callbackQuery(/^supa:(r|b|u|ul):(\d+)$/, async (ctx) => {
 async function relayReply(ctx: BotContext, ticketId: number): Promise<void> {
   const ticket = ctx.deps.repo.supportTicket(ticketId);
   if (!ticket || !ctx.isAdmin) return void (await ctx.reply("Обращение не найдено."));
+  // В МАКС мост пересылает только текст, фото и файлы (snapshotMiddleware):
+  // голосовое, видео или стикер туда не дойдут — просим прислать иначе, пока
+  // человеку не ушла пустая шапка ответа.
+  const msg = ctx.msg;
+  if (isMaxChat(ticket.userId) && !(msg?.text || msg?.caption || msg?.photo || msg?.document)) {
+    setPending(ctx.deps, ctx.user.id, { kind: "support-reply", ticket: ticket.id }, SUPPORT_TTL_MS);
+    return void (await ctx.reply("Человек пишет из МАКС: туда уходят только текст, фото и файлы. Пришли ответ так. Отмена: /cancel"));
+  }
   try {
     await ctx.api.sendMessage(ticket.userId, `🏛 <b>Министерство Жалоб</b> отвечает на обращение #${ticket.id}:`, { parse_mode: "HTML" });
+  } catch (err) {
+    logger.warn({ err: String(err).slice(0, 200), ticket: ticket.id }, "support reply not delivered");
+    return void (await ctx.reply(`Не доставлено: человек, похоже, заблокировал бота.`));
+  }
+  try {
     await ctx.api.copyMessage(ticket.userId, ctx.chat!.id, ctx.msg!.message_id);
     logger.info({ ticket: ticket.id }, "support reply");
     await ctx.reply(`Ответ на #${ticket.id} доставлен.`);
   } catch (err) {
-    logger.warn({ err: String(err).slice(0, 200), ticket: ticket.id }, "support reply not delivered");
-    await ctx.reply(`Не доставлено: человек, похоже, заблокировал бота.`);
+    // Шапка ушла, а само сообщение — нет: это не блокировка, а вид сообщения.
+    logger.warn({ err: String(err).slice(0, 200), ticket: ticket.id }, "support reply body not delivered");
+    setPending(ctx.deps, ctx.user.id, { kind: "support-reply", ticket: ticket.id }, SUPPORT_TTL_MS);
+    await ctx.reply("Шапка ответа ушла, а само сообщение — нет (такой вид сообщения не пересылается). Пришли ответ текстом, фото или файлом. Отмена: /cancel");
   }
 }

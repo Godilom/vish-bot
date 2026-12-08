@@ -107,6 +107,10 @@ export function clampHtml(html: string, limit = MESSAGE_MAX): string {
   const nl = cut.lastIndexOf("\n");
   if (nl > limit / 2) cut = cut.slice(0, nl);
   if (cut.lastIndexOf("<") > cut.lastIndexOf(">")) cut = cut.slice(0, cut.lastIndexOf("<"));
+  // Не рвать сущность («&am» — Telegram не разберёт HTML) и эмодзи из двух
+  // половинок UTF-16.
+  cut = cut.replace(/&[#a-zA-Z0-9]{0,10}$/, "");
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
   const open: string[] = [];
   for (const m of cut.matchAll(/<(\/?)(b|strong|i|em|u|s|code|pre|a)\b[^>]*>/g)) {
     const tag = m[2]!.toLowerCase();

@@ -219,6 +219,11 @@ miscHandlers.callbackQuery(/^wipe:(yes|no)$/, async (ctx) => {
     return;
   }
   clearPending(ctx.deps, ctx.user.id);
+  // Доступ к календарям отзываем у самих Google и Яндекса, пока токен ещё в базе:
+  // иначе после /soon у бота не осталось бы ключа, а у провайдера — доступ.
+  for (const provider of ["google", "yandex"] as const) {
+    await ctx.deps.calendarPush?.disconnect(ctx.user.id, provider).catch(() => undefined);
+  }
   ctx.deps.repo.forgetUser(ctx.user.id);
   await ctx.answerCallbackQuery({ text: "Готово" });
   try {

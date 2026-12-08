@@ -29,6 +29,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
       - run: npm run build
       - name: Package release
@@ -65,11 +66,30 @@ jobs:
       SSH_KNOWN_HOSTS: ${{ secrets.RECORDER_SSH_KNOWN_HOSTS }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # TD-03: перезапуск записывалки обрывает идущую запись вебинара, поэтому
+      # её выкладываем, только когда пуш меняет recorder/ (или этот workflow),
+      # и при ручном запуске. Правка одного бота записывалку не трогает.
+      - name: Did the recorder change?
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "${BEFORE:-}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "recorder=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE '^(recorder/|\.github/workflows/deploy\.yml$)'; then
+            echo "recorder=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "recorder=false" >> "$GITHUB_OUTPUT"
+            echo "Записывалка не менялась — не перезапускаю (идущая запись не оборвётся)."
+          fi
       - uses: actions/setup-node@v4
+        if: steps.changes.outputs.recorder == 'true'
         with:
           node-version: 22
       - name: Deploy recorder to the VPS (SSH + Docker)
-        if: env.SSH_HOST != '' && env.SSH_KEY != ''
+        if: steps.changes.outputs.recorder == 'true' && env.SSH_HOST != '' && env.SSH_KEY != ''
         run: |
           set -euo pipefail
           (cd recorder && npm ci --no-audit --no-fund && npm run typecheck)
@@ -78,8 +98,15 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          # Отпечаток сервера: из секрета, если задан, иначе — как ответит сервер.
-          if [ -n "${SSH_KNOWN_HOSTS:-}" ]; then printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts; else ssh-keyscan -T 20 -p "$port" -H "$SSH_HOST" > ~/.ssh/known_hosts; fi
+          # Отпечаток сервера: из секрета RECORDER_SSH_KNOWN_HOSTS. Без него —
+          # как ответит сервер (уязвимо к подмене в сети), с предупреждением в
+          # сводке запуска: заведите секрет, и проверка станет строгой.
+          if [ -n "${SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::RECORDER_SSH_KNOWN_HOSTS не задан: отпечаток VPS взят без проверки. Заведите секрет (вывод ssh-keyscan с самого VPS), см. docs/DEPLOY.md"
+            ssh-keyscan -T 20 -p "$port" -H "$SSH_HOST" > ~/.ssh/known_hosts
+          fi
           opts=(-i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20)
           tar -C recorder --exclude=./node_modules --exclude=./dist --exclude=./data --exclude=./.env -czf recorder-src.tar.gz .
           scp "${opts[@]}" -P "$port" recorder-src.tar.gz recorder/deploy/vps-update.sh "$user@$SSH_HOST:/tmp/"
@@ -87,7 +114,7 @@ jobs:
       # Путь через панель — только если записывалка не на VPS: оставшийся
       # PTERO_RECORDER_SERVER_ID не должен делать деплой VPS красным.
       - name: Build recorder
-        if: env.SERVER_ID != '' && env.SSH_HOST == ''
+        if: steps.changes.outputs.recorder == 'true' && env.SERVER_ID != '' && env.SSH_HOST == ''
         working-directory: recorder
         run: |
           npm install --no-audit --no-fund
@@ -98,7 +125,7 @@ jobs:
           printf 'omit=dev\naudit=false\nfund=false\n' > release/.npmrc
           tar -C release -czf ../recorder.tar.gz .
       - name: Upload recorder to the panel
-        if: env.SERVER_ID != '' && env.SSH_HOST == ''
+        if: steps.changes.outputs.recorder == 'true' && env.SERVER_ID != '' && env.SSH_HOST == ''
         run: |
           set -euo pipefail
           api() { curl -sS --fail-with-body -H "Authorization: Bearer $API_KEY" -H "Accept: application/json" "$@"; }

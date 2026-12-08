@@ -179,7 +179,8 @@ export class NewsScanner {
     const body = esc(item.text.length > 900 ? item.text.slice(0, 890).trimEnd() + "…" : item.text);
     const text = `${head}${title}\n\n${body}`;
     const kb = new InlineKeyboard();
-    if (item.url) kb.url("🔗 Открыть", item.url);
+    // Кнопка-ссылка с битым адресом роняет всю отправку карточки: только http(s).
+    if (item.url && /^https?:\/\/[^\s/]+/i.test(item.url)) kb.url("🔗 Открыть", item.url);
     kb.text("👎 Не по теме", `nc:${item.id}`);
     let sent = 0;
     for (const u of users) {
