@@ -207,7 +207,13 @@ describe("ВИШБанк: страница (DOM)", () => {
     bank.importRows("Сидоров Пётр;12-25;5;5", 1, find);
     bank.state({ uid: 500, fio: "Сидоров Пётр", fioById: true });
     const p = await openPage(bank, 500);
-    expect(p.text()).not.toContain("Перевести");
+    // Кнопка «Перевести» видна и при выключенных переводах — экран объясняет, почему нельзя.
+    p.button("Перевести").click();
+    await p.until(() => p.text().includes("Переводы пока выключены"), "объяснение");
+    expect(p.text()).not.toContain("Сообщение получателю");
+    p.button("Показать мой QR").click();
+    await p.until(() => !!p.doc.querySelector(".qr svg path"), "QR с экрана перевода");
+    (p.doc.querySelector("button.back") as unknown as HTMLButtonElement).click();
     p.button("Мой QR").click();
     await p.until(() => !!p.doc.querySelector(".qr svg path"), "QR нарисован");
     // История без вкладки «Переводы», пока переводы выключены.
