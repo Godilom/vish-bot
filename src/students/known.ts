@@ -1,5 +1,5 @@
 /**
- * «Бот узнаёт своих» — сопоставление телеграм-ника с именем человека.
+ * «Бот узнаёт своих» — сопоставление ника или id в Telegram и МАКС с именем человека.
  *
  * Зачем: на /start приятно получить «Привет, Данил» вместо «С возвращением».
  * Регистрации в боте нет и не будет: ФИО у людей не спрашивают нигде, имя
@@ -66,12 +66,46 @@ export function normalizeMax(raw: string | null | undefined): string | null {
   return m ? m[1]!.toLowerCase() : null;
 }
 
+/**
+ * Telegram во 2-й и 4-й колонке: ник или числовой id (5–15 цифр, человек видит
+ * его по /my). Ник в Telegram не бывает из одних цифр, так что спутать нельзя.
+ */
+export function normalizeTelegram(raw: string | null | undefined): string | null {
+  const v = String(raw ?? "").trim();
+  if (/^\d{5,15}$/.test(v)) return `id:${v}`;
+  return normalizeHandle(v);
+}
+
+/**
+ * Строка общей базы людей (решение 179): «ФИО;ник ТГ;ник МАКС;id ТГ;id МАКС».
+ * Любая колонка, кроме ФИО, может быть пустой. Старый вид «ФИО;телеграм;макс»
+ * читается так же: во 2-й и 3-й колонке бот понимает и ник, и id, а в 4-й и
+ * 5-й — и id, и ник (перепутанные колонки не теряют человека).
+ */
+export function parseKnownLine(line: string): { name: string; tg: string[]; max: string[] } | null {
+  const [rawName, tgNick, maxNick, tgId, maxId] = line.split(/[;,\t]/);
+  const name = (rawName ?? "").trim();
+  const tg = [...new Set([normalizeTelegram(tgNick), normalizeTelegram(tgId)].filter((k): k is string => !!k))];
+  const max = [...new Set([normalizeMax(maxNick), normalizeMax(maxId)].filter((k): k is string => !!k))];
+  if (!name || !/\s/.test(name) || (!tg.length && !max.length)) return null;
+  return { name, tg, max };
+}
+
+interface KnownEntry {
+  person: KnownPerson;
+  /** Ключи Telegram, оставшиеся после выброса общих на двоих: «id:123» и ник. */
+  tg: string[];
+  max: string[];
+}
+
 /** Как часто заглядывать, не подменили ли файл на сервере. */
 const CHECK_EVERY_MS = 5000;
 
 export class KnownPeople {
   private byHandle = new Map<string, KnownPerson>();
   private byMaxKey = new Map<string, KnownPerson>();
+  /** По строке на человека: у одного человека может быть и ник, и id. */
+  private entries: KnownEntry[] = [];
   private mtimeMs = -1;
   private size = -1;
   private checkedAt = 0;
@@ -93,9 +127,10 @@ export class KnownPeople {
       // Файл убрали с сервера — значит, узнавание выключили. Продолжать
       // здороваться по имени из памяти было бы ровно обратным тому, чего хотел
       // админ, когда его удалял.
-      if (this.byHandle.size) logger.warn({ file: this.file }, "known people file disappeared: узнавание выключено");
+      if (this.entries.length) logger.warn({ file: this.file }, "known people file disappeared: узнавание выключено");
       this.byHandle = new Map();
       this.byMaxKey = new Map();
+      this.entries = [];
       this.error = "файла нет";
       this.mtimeMs = -1;
       this.size = -1;
@@ -106,6 +141,7 @@ export class KnownPeople {
     if (!existsSync(this.file)) {
       this.byHandle = new Map();
       this.byMaxKey = new Map();
+      this.entries = [];
       this.error = "файла нет";
       return;
     }
@@ -117,33 +153,32 @@ export class KnownPeople {
       const maxMap = new Map<string, KnownPerson>();
       const dupes = new Set<string>();
       const maxDupes = new Set<string>();
+      const rows: KnownEntry[] = [];
       for (const line of decodeText(readFileSync(this.file)).split(/\r?\n/)) {
-        // «ФИО;телеграм-ник;макс» — третья колонка (МАКС) необязательна, ника может не быть.
-        const [rawName, rawHandle, rawMax] = line.split(/[;,\t]/);
-        const name = (rawName ?? "").trim();
-        // Вторая колонка: ник Telegram или его числовой id (надёжнее: ник меняют) — id человек видит по /my.
-        const rawTg = String(rawHandle ?? "").trim();
-        const handle = /^\d{5,15}$/.test(rawTg) ? `id:${rawTg}` : normalizeHandle(rawHandle);
-        const maxKey = normalizeMax(rawMax);
-        if (!name || (!handle && !maxKey) || !/\s/.test(name)) continue;
-        const person = { name, firstName: firstNameOf(name), words: nameWords(name) };
-        // Один ник у двоих — узнавать по нему нельзя: выкидываем обоих, иначе
-        // бот поздоровается чужим именем.
-        if (handle) {
-          if (map.has(handle)) dupes.add(handle);
-          map.set(handle, person);
+        const row = parseKnownLine(line);
+        if (!row) continue;
+        const person = { name: row.name, firstName: firstNameOf(row.name), words: nameWords(row.name) };
+        rows.push({ person, tg: row.tg, max: row.max });
+        // Один ник (или id) у двоих — узнавать по нему нельзя: выкидываем обоих,
+        // иначе бот поздоровается чужим именем.
+        for (const k of row.tg) {
+          if (map.has(k)) dupes.add(k);
+          map.set(k, person);
         }
-        if (maxKey) {
-          if (maxMap.has(maxKey)) maxDupes.add(maxKey);
-          maxMap.set(maxKey, person);
+        for (const k of row.max) {
+          if (maxMap.has(k)) maxDupes.add(k);
+          maxMap.set(k, person);
         }
       }
       for (const h of dupes) map.delete(h);
       for (const h of maxDupes) maxMap.delete(h);
+      this.entries = rows
+        .map((r) => ({ person: r.person, tg: r.tg.filter((k) => map.get(k) === r.person), max: r.max.filter((k) => maxMap.get(k) === r.person) }))
+        .filter((r) => r.tg.length || r.max.length);
       this.byHandle = map;
       this.byMaxKey = maxMap;
       this.error = null;
-      logger.info({ count: map.size, file: this.file }, "known people loaded");
+      logger.info({ count: this.entries.length, file: this.file }, "known people loaded");
     } catch (err) {
       // Не запоминаем размер и время: иначе следующая проверка решит, что файл
       // «не менялся», и битая загрузка застынет навсегда.
@@ -151,6 +186,7 @@ export class KnownPeople {
       this.size = -1;
       this.byHandle = new Map();
       this.byMaxKey = new Map();
+      this.entries = [];
       this.error = String(err).slice(0, 200);
       logger.warn({ err: String(err), file: this.file }, "known people load failed");
     }
@@ -202,22 +238,21 @@ export class KnownPeople {
     this.reloadIfChanged();
     const want = nameWords(fio);
     if (!want.length) return "no-handle";
-    let found: string | null = null;
+    let found: string[] | null = null;
     let hits = 0;
-    for (const [handle, person] of this.byHandle) {
-      if (!samePersonWords(want, person.words)) continue;
-      found = handle;
+    for (const e of this.entries) {
+      if (!e.tg.length || !samePersonWords(want, e.person.words)) continue;
+      found = e.tg;
       // Двое подходящих — это либо полные тёзки, либо спросили без отчества:
       // в обоих случаях угадывать нельзя, и молчать об этом тоже нельзя.
       if (++hits > 1) return "ambiguous";
     }
     if (!found) return "no-handle";
-    return botUsernames.has(found) ? "uses" : "not-seen";
+    return found.some((k) => botUsernames.has(k)) ? "uses" : "not-seen";
   }
 
   /**
-   * Есть ли в файле этот человек под другим ником (или без ника вовсе не
-   * бывает — в файле все с ником). Для знакомств в чатах: «@ник это ФИО» не
+   * Есть ли в файле этот человек под другим ником или id Telegram. Для знакомств в чатах: «@ник это ФИО» не
    * должно перезаписать человека, которого бот уже знает. Ник наружу не идёт.
    */
   nameTakenByOther(fio: string, username: string | null): boolean {
@@ -225,15 +260,15 @@ export class KnownPeople {
     const want = nameWords(fio);
     if (want.length < 2) return false;
     const mine = normalizeHandle(username);
-    for (const [handle, person] of this.byHandle) {
-      if (handle !== mine && samePersonWords(want, person.words)) return true;
+    for (const e of this.entries) {
+      if (e.tg.length && !(mine && e.tg.includes(mine)) && samePersonWords(want, e.person.words)) return true;
     }
     return false;
   }
 
   count(): number {
     this.reloadIfChanged();
-    return this.byHandle.size;
+    return this.entries.length;
   }
 
   stats(): { count: number; file: string; error: string | null } {
