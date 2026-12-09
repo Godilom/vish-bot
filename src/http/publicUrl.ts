@@ -93,3 +93,23 @@ export function publicBase(deps: { publicUrl?: PublicUrl; config: { PUBLIC_URL?:
 export function httpsBase(deps: { publicUrl?: PublicUrl; config: { PUBLIC_URL?: string; PUBLIC_URL_FALLBACK?: string } }): string | undefined {
   return [deps.publicUrl?.current(), deps.config.PUBLIC_URL, deps.config.PUBLIC_URL_FALLBACK].find((u) => u?.startsWith("https://"));
 }
+
+/**
+ * Адрес мини-приложения ВИШБанка: свой (VB_URL), если задан, иначе
+ * HTTPS-адрес бота. Путь /vb остаётся всегда: по нему кнопка МАКС
+ * становится open_app (src/max/format.ts), и старые ссылки живы.
+ */
+export function vbAppUrl(deps: { publicUrl?: PublicUrl; config: { PUBLIC_URL?: string; PUBLIC_URL_FALLBACK?: string; VB_URL?: string } }): string | undefined {
+  const base = deps.config.VB_URL ?? httpsBase(deps);
+  return base ? `${base}/vb` : undefined;
+}
+
+/** Имя хоста ВИШБанка из VB_URL (без порта, строчными); undefined — своего адреса нет. */
+export function vbHostOf(vbUrl: string | undefined): string | undefined {
+  if (!vbUrl) return undefined;
+  try {
+    return new URL(vbUrl).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}

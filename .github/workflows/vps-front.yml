@@ -1,0 +1,49 @@
+name: VPS front (nginx)
+
+# Вход для России на VPS: запускает recorder/deploy/setup-front.sh (nginx,
+# сертификаты, имена бота и ВИШБанка). Только вручную: Actions → VPS front →
+# Run workflow. Нужен, когда у владельца нет SSH на VPS под рукой.
+# Скрипт не трогает контейнер записывалки — запускать можно и во время вебинара.
+# В лог идут только имена, IP и коды ответов (репозиторий публичный).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: vps-front
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  front:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SSH_HOST: ${{ secrets.RECORDER_SSH_HOST }}
+      SSH_USER: ${{ secrets.RECORDER_SSH_USER }}
+      SSH_PORT: ${{ secrets.RECORDER_SSH_PORT }}
+      SSH_KEY: ${{ secrets.RECORDER_SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.RECORDER_SSH_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: recorder/deploy
+      - name: Run setup-front.sh on the VPS (SSH)
+        if: env.SSH_HOST != '' && env.SSH_KEY != ''
+        run: |
+          set -euo pipefail
+          user="${SSH_USER:-root}"
+          port="${SSH_PORT:-22}"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "${SSH_KNOWN_HOSTS:-}" ]; then printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts; else ssh-keyscan -T 20 -p "$port" -H "$SSH_HOST" > ~/.ssh/known_hosts; fi
+          opts=(-i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20)
+          scp "${opts[@]}" -P "$port" recorder/deploy/setup-front.sh "$user@$SSH_HOST:/tmp/setup-front.sh"
+          # Скрипт требует root: под другим пользователем — через sudo без пароля.
+          if [ "$user" = root ]; then run="bash /tmp/setup-front.sh"; else run="sudo -n bash /tmp/setup-front.sh"; fi
+          ssh "${opts[@]}" -p "$port" "$user@$SSH_HOST" "$run"
+      - name: No VPS secrets
+        if: env.SSH_HOST == '' || env.SSH_KEY == ''
+        run: echo "::error::Нет секретов RECORDER_SSH_HOST / RECORDER_SSH_KEY" && exit 1
