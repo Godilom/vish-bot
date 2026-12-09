@@ -1,6 +1,7 @@
 /**
- * Техработы (/techtime, решение 173): в личке бот отвечает только админам и
- * списку техработ — в Telegram и в МАКС; остальным не отвечает ничем.
+ * Белый список (/whitelist, решение 180; раньше техработы /techtime, решение 173):
+ * в личке бот отвечает только админам и людям из списка — в Telegram и в МАКС;
+ * остальным не отвечает ничем и ничего не присылает.
  */
 import { describe, expect, it } from "vitest";
 import type { Update, UserFromGetMe } from "grammy/types";
@@ -10,7 +11,7 @@ import { loadConfig } from "../src/config.js";
 import { createBot } from "../src/bot/index.js";
 import { MaxBridge } from "../src/max/bridge.js";
 import { menuFor } from "../src/bot/keyboards.js";
-import { techList, techOn } from "../src/bot/techtime.js";
+import { whitelistOutbox, wlList as techList, wlOn as techOn } from "../src/bot/whitelist.js";
 import type { Deps, PendingState } from "../src/bot/context.js";
 import type { MaxUpdate } from "../src/max/api.js";
 
@@ -53,23 +54,23 @@ const text = (t: string, id = ADMIN, username?: string): Update => ({ update_id:
 const press = (data: string, id = ADMIN): Update => ({ update_id: uid++, callback_query: { id: "cb", from: from(id), chat_instance: "1", data, message: { message_id: 3, date: 0, chat: chat(id), text: "x" } as never } });
 const texts = (calls: Call[], to: number) => calls.filter((c) => c.method === "sendMessage" && c.payload.chat_id === to).map((c) => String(c.payload.text));
 
-describe("техработы в Telegram", () => {
+describe("белый список в Telegram", () => {
   it("включаются кнопкой и командой, переживают перезапуск (meta)", async () => {
     const { repo, bot, calls } = setup();
-    await bot.handleUpdate(text("/techtime"));
-    expect(texts(calls, ADMIN)[0]).toContain("Техработы: выключены");
-    await bot.handleUpdate(press("tt:on"));
+    await bot.handleUpdate(text("/whitelist"));
+    expect(texts(calls, ADMIN)[0]).toContain("Белый список: выключен");
+    await bot.handleUpdate(press("wl:on"));
     expect(techOn(repo)).toBe(true);
-    expect(calls.some((c) => c.method === "editMessageText" && String(c.payload.text).includes("включены"))).toBe(true);
-    await bot.handleUpdate(text("/techtime выкл"));
+    expect(calls.some((c) => c.method === "editMessageText" && String(c.payload.text).includes("включён"))).toBe(true);
+    await bot.handleUpdate(text("/whitelist выкл"));
     expect(techOn(repo)).toBe(false);
-    await bot.handleUpdate(text("/techtime on"));
+    await bot.handleUpdate(text("/whitelist on"));
     expect(techOn(repo)).toBe(true);
   });
 
   it("чужой: на /start, текст и команды — тишина; кнопка гаснет без всплывашки", async () => {
     const { bot, calls } = setup();
-    await bot.handleUpdate(text("/techtime on"));
+    await bot.handleUpdate(text("/whitelist on"));
     calls.length = 0;
     await bot.handleUpdate(text("/start", 7));
     await bot.handleUpdate(text("12-23", 7));
@@ -84,19 +85,19 @@ describe("техработы в Telegram", () => {
 
   it("/my работает у всех; список по id и @нику; админ и список — как обычно", async () => {
     const { repo, bot, calls } = setup();
-    await bot.handleUpdate(text("/techtime on"));
+    await bot.handleUpdate(text("/whitelist on"));
     await bot.handleUpdate(text("/my", 7));
     expect(texts(calls, 7)[0]).toContain("Твой id в Telegram: <code>7</code>");
     await bot.handleUpdate(text("/my", 8, "tester"));
-    await bot.handleUpdate(text("/techtime add 7"));
-    await bot.handleUpdate(text("/techtime add @tester"));
+    await bot.handleUpdate(text("/whitelist add 7"));
+    await bot.handleUpdate(text("/whitelist add @tester"));
     expect(techList(repo)).toEqual([7, 8]);
     calls.length = 0;
     await bot.handleUpdate(text("/help", 7));
     expect(texts(calls, 7).length).toBeGreaterThan(0);
-    await bot.handleUpdate(text("/techtime"));
-    expect(texts(calls, ADMIN).at(-1)).toContain("Список техработ (2)");
-    await bot.handleUpdate(text("/techtime del 7"));
+    await bot.handleUpdate(text("/whitelist"));
+    expect(texts(calls, ADMIN).at(-1)).toContain("В списке (2)");
+    await bot.handleUpdate(text("/whitelist del 7"));
     expect(techList(repo)).toEqual([8]);
     calls.length = 0;
     await bot.handleUpdate(text("/help", 7));
@@ -105,17 +106,101 @@ describe("техработы в Telegram", () => {
 
   it("чужой не может включить, выключить или пополнить список", async () => {
     const { repo, bot } = setup();
-    await bot.handleUpdate(text("/techtime on", 7));
+    await bot.handleUpdate(text("/whitelist on", 7));
     expect(techOn(repo)).toBe(false);
-    await bot.handleUpdate(text("/techtime on"));
-    await bot.handleUpdate(text("/techtime add 7", 7));
-    await bot.handleUpdate(press("tt:off", 7));
+    await bot.handleUpdate(text("/whitelist on"));
+    await bot.handleUpdate(text("/whitelist add 7", 7));
+    await bot.handleUpdate(press("wl:off", 7));
     expect(techList(repo)).toEqual([]);
     expect(techOn(repo)).toBe(true);
   });
 });
 
-describe("техработы в МАКС", () => {
+describe("белый список: переход с техработ и новое", () => {
+  it("старые /techtime и кнопка tt: работают; включённые техработы и список переходят как есть", async () => {
+    const { repo, bot, calls } = setup();
+    repo.setMeta("techtime:on", "1");
+    repo.setMeta("techtime:list", "[7]");
+    expect(techOn(repo)).toBe(true);
+    expect(techList(repo)).toEqual([7]);
+    await bot.handleUpdate(text("/techtime add 8"));
+    expect(techList(repo)).toEqual([7, 8]);
+    await bot.handleUpdate(press("tt:off"));
+    expect(techOn(repo)).toBe(false);
+    await bot.handleUpdate(text("/techtime"));
+    expect(texts(calls, ADMIN).at(-1)).toContain("Белый список: выключен");
+  });
+
+  it("список не даёт прав админа", async () => {
+    const { repo, bot } = setup();
+    await bot.handleUpdate(text("/whitelist on"));
+    await bot.handleUpdate(text("/whitelist add 7"));
+    await bot.handleUpdate(text("/whitelist add 9", 7));
+    await bot.handleUpdate(text("/whitelist off", 7));
+    expect(techList(repo)).toEqual([7]);
+    expect(techOn(repo)).toBe(true);
+  });
+
+  it("добавляет и убирает нескольких сразу, про неизвестных говорит", async () => {
+    const { repo, bot, calls } = setup();
+    await bot.handleUpdate(text("/my", 8, "tester"));
+    await bot.handleUpdate(text("/whitelist add 7 @tester @nobody 11"));
+    expect(techList(repo)).toEqual([7, 8, 11]);
+    expect(texts(calls, ADMIN).at(-1)).toContain("@nobody — не узнал");
+    await bot.handleUpdate(text("/whitelist del 7 11"));
+    expect(techList(repo)).toEqual([8]);
+  });
+
+  it("inline-запрос чужого — пустой ответ, своего — как обычно", async () => {
+    const { bot, calls } = setup();
+    await bot.handleUpdate(text("/whitelist on"));
+    calls.length = 0;
+    await bot.handleUpdate({ update_id: uid++, inline_query: { id: "q", from: from(7), query: "12-23", offset: "" } });
+    const ans = calls.filter((c) => c.method === "answerInlineQuery");
+    expect(ans).toHaveLength(1);
+    expect(ans[0]!.payload.results).toEqual([]);
+  });
+});
+
+describe("белый список: исходящие", () => {
+  function outbox() {
+    const repo = new Repo(openDatabase(":memory:"));
+    const sent: Array<[string, unknown]> = [];
+    const t = whitelistOutbox(repo, { ADMIN_IDS: [ADMIN], MAX_ADMIN_IDS: undefined });
+    const prev = (async (method: string, payload: { chat_id?: unknown }) => {
+      sent.push([method, payload.chat_id]);
+      return { ok: true, result: { message_id: 5 } };
+    }) as never;
+    const call = (method: string, chat_id: number) => t(prev, method as never, { chat_id, text: "x" } as never);
+    return { repo, sent, call };
+  }
+
+  it("выключен — уходит всем", async () => {
+    const { sent, call } = outbox();
+    await call("sendMessage", 7);
+    expect(sent).toEqual([["sendMessage", 7]]);
+  });
+
+  it("включён — чужим ничего, без ошибки; админу, списку и группам — как обычно", async () => {
+    const { repo, sent, call } = outbox();
+    repo.setMeta("techtime:on", "1");
+    repo.setMeta("techtime:list", "[8]");
+    const res = (await call("sendMessage", 7)) as { ok: boolean; result: { message_id: number } };
+    expect(res.ok).toBe(true);
+    expect(res.result.message_id).toBe(0);
+    expect(((await call("sendMediaGroup", 7)) as { result: unknown }).result).toEqual([]);
+    await call("copyMessage", 7);
+    await call("editMessageText", 7);
+    expect(sent).toEqual([]);
+    await call("sendMessage", 8);
+    await call("sendPhoto", ADMIN);
+    await call("sendMessage", -100123);
+    await call("getChat", 7);
+    expect(sent).toEqual([["sendMessage", 8], ["sendPhoto", ADMIN], ["sendMessage", -100123], ["getChat", 7]]);
+  });
+});
+
+describe("белый список в МАКС", () => {
   function maxSetup() {
     const repo = new Repo(openDatabase(":memory:"));
     const posts: string[] = [];
@@ -142,16 +227,32 @@ describe("техработы в МАКС", () => {
 
   it("админ МАКС включает, добавляет по id МАКС; на «Начать» чужому — тишина", async () => {
     const { repo, max, bot, posts } = maxSetup();
-    await max.handle(bot, fromMax("/techtime on"));
+    await max.handle(bot, fromMax("/whitelist on"));
     expect(techOn(repo)).toBe(true);
     await max.handle(bot, started(77));
     expect(posts.filter((p) => p.startsWith("77:"))).toEqual([]);
-    await max.handle(bot, fromMax("/techtime add 77 макс"));
+    await max.handle(bot, fromMax("/whitelist add 77 макс"));
     expect(techList(repo)).toEqual([max.uid(77)]);
-    await max.handle(bot, fromMax("/techtime add 88 макс"));
-    expect(posts.at(-1)).toContain("ещё не писал боту в МАКС");
+    await max.handle(bot, fromMax("/whitelist add 88 макс"));
+    expect(posts.at(-1)).toContain("ещё не писали боту в МАКС");
     posts.length = 0;
     await max.handle(bot, fromMax("/help", 77));
     expect(posts.some((p) => p.startsWith("77:"))).toBe(true);
+  });
+  it("МАКС: чужому /my отвечает, рассылку не шлёт; из списка — шлёт; админу — шлёт", async () => {
+    const { max, bot, posts } = maxSetup();
+    await max.handle(bot, fromMax("/whitelist on"));
+    posts.length = 0;
+    await max.handle(bot, fromMax("/my", 77));
+    expect(posts.some((p) => p.startsWith("77:"))).toBe(true);
+    posts.length = 0;
+    await bot.api.sendMessage(max.uid(77), "Изменение в расписании");
+    expect(posts).toEqual([]);
+    await bot.api.sendMessage(max.uid(5), "Админу");
+    expect(posts).toEqual(["5:Админу"]);
+    await max.handle(bot, fromMax("/whitelist add 77 макс"));
+    posts.length = 0;
+    await bot.api.sendMessage(max.uid(77), "Изменение в расписании");
+    expect(posts).toEqual(["77:Изменение в расписании"]);
   });
 });
