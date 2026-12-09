@@ -64,10 +64,19 @@ export interface HttpDeps {
   calendarPush?: CalendarPush | null;
   /** ВИШБанк (решение 164): мини-приложение /vb в Telegram и МАКС. */
   vishbank?: VishBank | null;
+  /** Своё имя ВИШБанка (из VB_URL, решение 177): главная по нему ведёт на /vb. */
+  vbHost?: string;
   /** ФИО открывшего ВИШБанк из общей базы людей (KNOWN_DB), решение 165. */
   vbWhoIs?: VbAuthDeps["whoIs"];
   /** Токен бота МАКС — проверка подписи мини-приложения, открытого в МАКС. */
   maxBotToken?: string;
+}
+
+/** Имя, по которому пришёл запрос: X-Forwarded-Host от прокси, иначе Host; без порта, строчными. */
+export function requestHost(req: Pick<IncomingMessage, "headers">): string | undefined {
+  const raw = req.headers["x-forwarded-host"] ?? req.headers.host;
+  const first = (Array.isArray(raw) ? raw[0] : raw)?.split(",")[0]?.trim().toLowerCase();
+  return first ? first.replace(/:\d+$/, "") : undefined;
 }
 
 const MAX_DECK_BYTES = 40 * 1024 * 1024;
@@ -483,6 +492,13 @@ export function createHttpServer(deps: HttpDeps): Server {
     // Возврат после входа в Google: код → токены → календарь. Ответ — страница для человека.
     if ((url.pathname === "/oauth/google" || url.pathname === "/oauth/yandex") && method === "GET") {
       void handleOauthReturn(url, res, url.pathname === "/oauth/yandex" ? "yandex" : "google");
+      return;
+    }
+    // Своё имя ВИШБанка: главная — сразу ВИШБанк, а не страница календаря (решение 177).
+    // Имя смотрим в X-Forwarded-Host: VPS ходит к хостингу под именем хостинга.
+    // Фрагмент (#WebAppData от МАКС) браузер переносит через 302 сам.
+    if (url.pathname === "/" && deps.vbHost && deps.vishbank && requestHost(req) === deps.vbHost) {
+      res.writeHead(302, { Location: `/vb${url.search}`, "Cache-Control": "no-store" }).end();
       return;
     }
     // Главная и политика конфиденциальности сервиса календарей: их адреса — на экране входа Google.

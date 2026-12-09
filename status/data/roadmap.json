@@ -2709,6 +2709,21 @@
    }
   },
   {
+   "id": "adr-177",
+   "adr": 177,
+   "date": "2026-12-09",
+   "group": "vishbank",
+   "kind": "feature",
+   "title": "Свой адрес ВИШБанка",
+   "text": "ВИШБанк открывается по своему адресу vishbank.secretvish.ru, а не через адрес календаря. Главная этого адреса сразу ведёт в ВИШБанк, старый адрес тоже работает.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
+   }
+  },
+  {
    "id": "g-santa-room",
    "date": "2026-12-01",
    "group": "news",
