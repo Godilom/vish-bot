@@ -686,6 +686,7 @@ section{margin-top:20px}
     if (!claimDraft) claimDraft = { title: "", date: S.today, category: "", level: "", proof: "", how: "file", file: null };
     var d = claimDraft;
     var lvl = S.levels.filter(function (l) { return l.id === d.level; })[0];
+    var act = !!lvl && lvl.kind === "activity";
     // Дату стёрли — не падаем: Invalid Date.toISOString() бросает.
     var deadline = (function () { var t = new Date(d.date + "T12:00:00Z"); if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date) || isNaN(t.getTime())) return null; t.setUTCDate(t.getUTCDate() + 30); return dateRu(t.toISOString()); })();
     var err = h("div", { cls: "err" });
@@ -698,10 +699,13 @@ section{margin-top:20px}
     return h("div", { cls: "screen on" }, bar("Заявка на ВИШенки"),
       h("div", { cls: "field" }, h("label", { text: "Что было" }), h("input", { value: d.title, maxlength: 120, placeholder: "Городская олимпиада по физике", oninput: function (e) { d.title = e.target.value; } })),
       h("div", { cls: "field" }, h("label", { text: deadline ? "Когда · подать до " + deadline : "Когда · укажи дату" }), h("input", { type: "date", value: d.date, max: S.today, onchange: function (e) { d.date = e.target.value; render(); } })),
-      h("div", { cls: "field" }, h("label", { text: "Направление" }), h("div", { cls: "pills" }, S.categories.map(function (c) { return h("button", { cls: "pill" + (d.category === c.id ? " on" : ""), onclick: function () { d.category = c.id; render(); } }, c.title); }))),
-      h("div", { cls: "field" }, h("label", { text: "Награда, уровень" }), h("div", { cls: "pills" }, S.levels.filter(function (l) { return l.kind === "award"; }).map(lvlPill))),
-      h("div", { cls: "field" }, h("label", { text: "Или дело в ВИШ" }), h("div", { cls: "pills" }, S.levels.filter(function (l) { return l.kind === "activity" && l.claim; }).map(lvlPill))),
-      lvl && lvl.kind === "activity" ? h("p", { cls: "note", text: lvl.title + ". Сколько из " + lvl.label + " — решит оргкомитет." }) : null,
+      // 8 направлений одним рядом (решение 178): пять из п. 1.4 — дальше уровень награды;
+      // Креатив, Хелперство, Внеучеба — дела в ВИШ с вилкой +1–2, направление для рейтинга ставит сервер.
+      h("div", { cls: "field" }, h("label", { text: "Направление" }), h("div", { cls: "pills" },
+        S.categories.map(function (c) { return h("button", { cls: "pill" + (d.category === c.id && !act ? " on" : ""), onclick: function () { d.category = c.id; if (act) d.level = ""; render(); } }, c.title); })
+          .concat(S.levels.filter(function (l) { return l.kind === "activity" && l.claim; }).map(function (l) { return h("button", { cls: "pill" + (d.level === l.id ? " on" : ""), onclick: function () { d.level = l.id; d.category = ""; render(); } }, l.short); })))),
+      act ? h("p", { cls: "note", text: lvl.label + " · " + lvl.title + ". Сколько именно — решит оргкомитет." })
+        : d.category ? h("div", { cls: "field" }, h("label", { text: "Награда, уровень" }), h("div", { cls: "pills" }, S.levels.filter(function (l) { return l.kind === "award"; }).map(lvlPill))) : null,
       h("div", { cls: "field" }, h("label", { text: "Подтверждение" }),
         h("div", { cls: "seg" }, [["file", "Файл"], ["link", "Ссылка или текст"]].map(function (x) { return h("button", { cls: d.how === x[0] ? "on" : "", onclick: function () { d.how = x[0]; render(); } }, x[1]); })),
         d.how === "link" ? h("input", { value: d.proof, maxlength: 300, style: "margin-top:8px", placeholder: "Ссылка на пост или диплом в облаке; кто из организаторов подтвердит", oninput: function (e) { d.proof = e.target.value; } }) : proofFile(d)),

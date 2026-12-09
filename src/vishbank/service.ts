@@ -20,6 +20,7 @@ import {
   LEVELS,
   monthKey,
   NOMINATIONS,
+  ACTIVITY_CATEGORY,
   normName,
   PENALTY_MONTH_SHARE,
   HEAD_AWARD_MAX,
@@ -408,8 +409,10 @@ export class VishBank {
     const date = String(body.date ?? "");
     const problem = claimDateProblem(date, this.now());
     if (problem) throw new VbError(problem);
-    const cat = categoryOf(String(body.category ?? ""));
     const lvl = levelOf(String(body.level ?? ""));
+    // Дело в ВИШ (Креатив, Хелперство, Внеучеба) — само себе направление (решение 178).
+    const derived = lvl ? ACTIVITY_CATEGORY[lvl.id] : undefined;
+    const cat = categoryOf(derived ?? String(body.category ?? ""));
     if (!cat || cat.special || !lvl || !lvl.claim) throw new VbError("Выбери направление и за что баллы.");
     const proof = String(body.proof ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
     const fileId = body.file === undefined || body.file === null || body.file === "" ? null : Number(body.file);

@@ -34,7 +34,7 @@ export const LEVELS = [
   { id: "world", short: "Международный", kind: "award", title: "Международный", points: 6, max: 6, claim: true },
   { id: "creative", short: "Креатив", kind: "activity", title: "Креативная активность: контент, идеи, дизайн для ВИШ", points: 1, max: 2, claim: true },
   { id: "helper", short: "Хелперство", kind: "activity", title: "Хелперство: оформление, помощь в организации, поручения дирекции", points: 1, max: 2, claim: true },
-  { id: "quota", short: "Квотное", kind: "activity", title: "Квотное мероприятие: лекция, форум, встреча, концерт", points: 1, max: 2, claim: true },
+  { id: "quota", short: "Внеучеба", kind: "activity", title: "Внеучеба: квотное мероприятие (лекция, форум, встреча, концерт)", points: 1, max: 2, claim: true },
   { id: "system", short: "Системная", kind: "activity", title: "Системная работа: староста, наставник, куратор, организатор", points: 2, max: 5, claim: false },
   { id: "team", short: "Командное", kind: "activity", title: "Командное: группа выполнила показатель", points: 1, max: 1, claim: false },
 ] as const;
@@ -57,6 +57,15 @@ export const CATEGORIES = [
   { id: "prize", title: "Розыгрыш", special: true },
 ] as const;
 export type CategoryId = (typeof CATEGORIES)[number]["id"];
+
+/**
+ * В форме заявки 8 направлений (решение 178): пять из п. 1.4 и три дела в ВИШ —
+ * «Креатив», «Хелперство», «Внеучеба». Для дел в ВИШ направление ставит сервер, чтобы
+ * рейтинг по направлениям и номинации считались по п. 1.4: креатив (контент, дизайн) —
+ * творческая («Творческая личность года»), хелперство и внеучеба — общественная
+ * («Доброволец года»).
+ */
+export const ACTIVITY_CATEGORY: Partial<Record<string, CategoryId>> = { creative: "creative", helper: "social", quota: "social" };
 
 export const levelOf = (id: string): (typeof LEVELS)[number] | undefined => LEVELS.find((l) => l.id === id);
 export const categoryOf = (id: string): (typeof CATEGORIES)[number] | undefined => CATEGORIES.find((c) => c.id === id);
