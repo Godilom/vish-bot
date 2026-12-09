@@ -377,7 +377,7 @@ section{margin-top:20px}
       if (["home", "shop", "rating", "history"].indexOf(start) >= 0) tab = start;
       else if (start === "staff" && S.staff) stack = [{ s: "staff" }];
       else if (start === "notices" && S.me) stack = [{ s: "notices" }];
-      else if (["claim", "card", "earn"].indexOf(start) >= 0 || (start === "transfer" && S.transfers.enabled)) stack = [{ s: start }];
+      else if (["claim", "card", "earn"].indexOf(start) >= 0 || start === "transfer") stack = [{ s: start }];
       else if (QR_TOKEN.test(start) && S.me) scanOpen(start);
     });
   }
@@ -476,10 +476,10 @@ section{margin-top:20px}
       me.linkState === "pending" ? h("div", { cls: "note", style: "background:var(--c100);color:var(--c700);padding:10px 14px;border-radius:14px;margin:12px 0 0" }, "Баланс уже виден. Обмен и переводы откроются, когда оргкомитет подтвердит, что это ты.") : null,
       bankCard(false),
       me.balance > 0 ? h("div", { cls: "burn" }, icon("flame"), S.burnDays > 0 ? "Сгорят 31 августа — через " + S.burnDays + " " + days(S.burnDays) : "Сгорят сегодня в полночь") : null,
-      h("div", { cls: "actions", style: S.transfers.enabled ? "" : "grid-template-columns:repeat(2,minmax(0,1fr))" },
+      h("div", { cls: "actions" },
         h("button", { cls: "act", disabled: !!me.organizer, onclick: function () { if (me.organizer) return toast("Члены оргкомитета в премии не участвуют (п. 1.5.1)."); open("claim"); } }, h("span", { cls: "ic" }, icon("plus")), "Подать заявку"),
-        // Переводы выключены (Положение их не предусматривает) — кнопки нет совсем.
-        S.transfers.enabled ? h("button", { cls: "act", disabled: me.linkState !== "confirmed", onclick: function () { open("transfer"); } }, h("span", { cls: "ic" }, icon("transfer")), "Перевести") : null,
+        // Кнопка видна всегда (решение 176): пока переводы выключены, экран перевода объясняет почему.
+        h("button", { cls: "act", onclick: function () { open("transfer"); } }, h("span", { cls: "ic" }, icon("transfer")), "Перевести"),
         h("button", { cls: "act", onclick: function () { open("card"); } }, h("span", { cls: "ic" }, icon("qr")), "Мой QR")),
       h("section", null, h("h2", { text: "Сколько дают за участие" }), scale()),
       h("section", null,
@@ -530,7 +530,6 @@ section{margin-top:20px}
 
   function cardScreen() {
     var me = S.me;
-    var canTr = S.transfers.enabled && me.linkState === "confirmed";
     var qrBox = h("div", { cls: "qr" }, h("div", { cls: "empty", text: "Рисую QR…" }));
     // SVG рисует сервер из своей же ссылки — чужого текста в нём нет.
     api("cardQr", { platform: PLATFORM }).then(function (r) { qrBox.innerHTML = r.svg; }).catch(function (e) { qrBox.textContent = e.message; });
@@ -538,10 +537,10 @@ section{margin-top:20px}
       qrBox,
       h("p", { cls: "note", style: "text-align:center", text: "Покажи QR старосте: он отсканирует и сразу начислит ВИШенки. Другой студент увидит, чья это карта." }),
       bankCard(true),
-      h("div", { cls: "tiles", style: canTr ? "" : "grid-template-columns:repeat(2,minmax(0,1fr))" },
+      h("div", { cls: "tiles" },
         h("button", { cls: "tile", onclick: function () { hidden = !hidden; render(); } }, icon(hidden ? "eyeOpen" : "eye"), hidden ? "Показать" : "Скрыть баланс"),
         h("button", { cls: "tile", onclick: function () { copy(me.cardNo); } }, icon("copy"), "Копировать №"),
-        canTr ? h("button", { cls: "tile", onclick: function () { open("transfer"); } }, icon("arrow"), "Перевести") : null),
+        h("button", { cls: "tile", onclick: function () { open("transfer"); } }, icon("arrow"), "Перевести")),
       h("section", { style: "margin-top:14px" }, h("div", { cls: "rows" },
         h("div", null, h("span", { text: "Номер карты" }), h("span", { text: card4(me.cardNo) })),
         h("div", null, h("span", { text: "Группа" }), h("span", { text: me.group + (me.course ? " · " + me.course + " курс" : "") })),
@@ -727,7 +726,18 @@ section{margin-top:20px}
 
   // ---------- перевод ----------
   var tr = null;
+  // Переводы выключены или карта не подтверждена: вместо формы — понятное объяснение и следующий шаг.
+  function transferClosed() {
+    var off = !S.transfers.enabled;
+    return h("div", { cls: "screen on" }, bar("Перевод вишевцу"),
+      h("div", { cls: "empty", style: "padding:28px 8px 8px" },
+        h("div", { style: "font-weight:800;font-size:18px;color:var(--ink)", text: off ? "Переводы пока выключены" : "Сначала подтверди карту" }),
+        h("p", { style: "margin-top:8px", text: off ? "Переводы между студентами включит Старостат. Пока ВИШенки начисляет оргкомитет — покажи ему свой QR." : "Переводы откроются, когда староста подтвердит, что карта твоя." })),
+      h("section", null, h("button", { cls: "btn", onclick: function () { stack = [{ s: "card" }]; render(); } }, "Показать мой QR")),
+      h("section", null, h("button", { cls: "btn ghost", onclick: function () { stack = []; render(); } }, "На главную")));
+  }
   function transferScreen() {
+    if (!S.transfers.enabled || S.me.linkState !== "confirmed") return transferClosed();
     var left = S.transferLeft, err = h("div", { cls: "err" });
     var cap = Math.max(0, Math.min(left, S.me.balance));
     if (!tr) tr = { q: "", found: [], to: null, amount: Math.min(2, Math.max(1, cap)), message: "" };
