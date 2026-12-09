@@ -175,10 +175,12 @@ export class Notifier {
           ...(sub.threadId ? { message_thread_id: sub.threadId } : {}),
         });
         fileId ??= msg.document?.file_id ?? null;
+        this.repo.logNotification(sub.chatId, "slides-chat", true);
         sent++;
         await sleep(45);
       } catch (err) {
         const text = err instanceof GrammyError ? err.description : String(err);
+        this.repo.logNotification(sub.chatId, "slides-chat", false, text.slice(0, 200));
         logger.warn({ err: text.slice(0, 200), chat: sub.chatId, thread: sub.threadId }, "слайды в чат не ушли");
         // Тему удалили — подписка этой темы больше не нужна (закрытую тему
         // могут открыть снова — её не трогаем); бота выгнали или группа стала
