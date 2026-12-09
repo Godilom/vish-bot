@@ -1,6 +1,6 @@
 /**
  * Техработы (/techtime, решение 173): в личке бот отвечает только админам и
- * списку техработ — в Telegram и в МАКС; остальным — одна строка раз в 10 минут.
+ * списку техработ — в Telegram и в МАКС; остальным не отвечает ничем.
  */
 import { describe, expect, it } from "vitest";
 import type { Update, UserFromGetMe } from "grammy/types";
@@ -10,7 +10,7 @@ import { loadConfig } from "../src/config.js";
 import { createBot } from "../src/bot/index.js";
 import { MaxBridge } from "../src/max/bridge.js";
 import { menuFor } from "../src/bot/keyboards.js";
-import { TECH_TEXT, techList, techOn } from "../src/bot/techtime.js";
+import { techList, techOn } from "../src/bot/techtime.js";
 import type { Deps, PendingState } from "../src/bot/context.js";
 import type { MaxUpdate } from "../src/max/api.js";
 
@@ -67,16 +67,19 @@ describe("техработы в Telegram", () => {
     expect(techOn(repo)).toBe(true);
   });
 
-  it("чужой: на /start и любой текст — одна строка о техработах, повтор — тишина; кнопка — всплывашка", async () => {
+  it("чужой: на /start, текст и команды — тишина; кнопка гаснет без всплывашки", async () => {
     const { bot, calls } = setup();
     await bot.handleUpdate(text("/techtime on"));
     calls.length = 0;
     await bot.handleUpdate(text("/start", 7));
     await bot.handleUpdate(text("12-23", 7));
     await bot.handleUpdate(text("/today", 7));
-    expect(texts(calls, 7)).toEqual([TECH_TEXT]);
+    expect(calls.filter((c) => c.payload.chat_id === 7)).toEqual([]);
     await bot.handleUpdate(press("d:2026-10-21", 7));
-    expect(calls.find((c) => c.method === "answerCallbackQuery")?.payload).toMatchObject({ text: TECH_TEXT, show_alert: true });
+    const answers = calls.filter((c) => c.method === "answerCallbackQuery");
+    expect(answers).toHaveLength(1);
+    expect(answers[0]!.payload.text).toBeUndefined();
+    expect(calls.filter((c) => c.method !== "answerCallbackQuery")).toEqual([]);
   });
 
   it("/my работает у всех; список по id и @нику; админ и список — как обычно", async () => {
@@ -90,7 +93,6 @@ describe("техработы в Telegram", () => {
     expect(techList(repo)).toEqual([7, 8]);
     calls.length = 0;
     await bot.handleUpdate(text("/help", 7));
-    expect(texts(calls, 7).join()).not.toContain(TECH_TEXT);
     expect(texts(calls, 7).length).toBeGreaterThan(0);
     await bot.handleUpdate(text("/techtime"));
     expect(texts(calls, ADMIN).at(-1)).toContain("Список техработ (2)");
@@ -98,7 +100,7 @@ describe("техработы в Telegram", () => {
     expect(techList(repo)).toEqual([8]);
     calls.length = 0;
     await bot.handleUpdate(text("/help", 7));
-    expect(texts(calls, 7)).toEqual([TECH_TEXT]);
+    expect(texts(calls, 7)).toEqual([]);
   });
 
   it("чужой не может включить, выключить или пополнить список", async () => {
@@ -138,19 +140,18 @@ describe("техработы в МАКС", () => {
     ({ update_type: "message_created", timestamp: Date.now(), message: { sender: { user_id: user, first_name: "Аня" }, recipient: { chat_id: 1, chat_type: "dialog", user_id: 900 }, timestamp: Date.now(), body: { mid: `in.${user}.${t}.${uid++}`, text: t } } }) as MaxUpdate;
   const started = (user: number): MaxUpdate => ({ update_type: "bot_started", timestamp: 0, chat_id: 99, user: { user_id: user, first_name: "Боря" } }) as MaxUpdate;
 
-  it("админ МАКС включает, добавляет по id МАКС; «Начать» у чужого — строка о техработах", async () => {
+  it("админ МАКС включает, добавляет по id МАКС; на «Начать» чужому — тишина", async () => {
     const { repo, max, bot, posts } = maxSetup();
     await max.handle(bot, fromMax("/techtime on"));
     expect(techOn(repo)).toBe(true);
     await max.handle(bot, started(77));
-    expect(posts.filter((p) => p.startsWith("77:"))).toEqual([`77:${TECH_TEXT}`]);
+    expect(posts.filter((p) => p.startsWith("77:"))).toEqual([]);
     await max.handle(bot, fromMax("/techtime add 77 макс"));
     expect(techList(repo)).toEqual([max.uid(77)]);
     await max.handle(bot, fromMax("/techtime add 88 макс"));
     expect(posts.at(-1)).toContain("ещё не писал боту в МАКС");
     posts.length = 0;
     await max.handle(bot, fromMax("/help", 77));
-    expect(posts.filter((p) => p.startsWith("77:")).join()).not.toContain(TECH_TEXT);
     expect(posts.some((p) => p.startsWith("77:"))).toBe(true);
   });
 });

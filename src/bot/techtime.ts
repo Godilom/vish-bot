@@ -8,10 +8,10 @@ import { logger } from "../logger.js";
 /**
  * Режим техработ (/techtime, решение 173). Пока он включён, в личке бот
  * отвечает только админам и людям из списка техработ — в Telegram и в МАКС
- * (МАКС приходит через тот же мост, см. src/max/bridge.ts). Остальным на
- * любое сообщение, команду (и /start) или кнопку — одна короткая строка о
- * техработах, не чаще раза в TECH_NOTICE_MS: человек видит, что бот жив,
- * а не «молчит», и не получает ответ на каждое нажатие.
+ * (МАКС приходит через тот же мост, см. src/max/bridge.ts). Остальным бот не
+ * отвечает ничем: ни на сообщение, ни на команду (и /start), ни на накопленное
+ * за время простоя. Нажатие кнопки гасим пустым ответом, без всплывашки, —
+ * иначе у человека крутится кнопка.
  *
  * Группы, каналы-источники новостей, inline и плановые уведомления режим не
  * трогает. /my работает у всех: по нему человек узнаёт id для списка.
@@ -21,8 +21,6 @@ import { logger } from "../logger.js";
  */
 const ON_KEY = "techtime:on";
 const LIST_KEY = "techtime:list";
-export const TECH_NOTICE_MS = 10 * 60_000;
-export const TECH_TEXT = "🛠 Бот на техработах, скоро вернётся. Попробуй чуть позже.";
 /** Команды, которые работают у всех и в техработы. */
 const OPEN_COMMANDS = new Set(["/my", "/myid"]);
 
@@ -47,9 +45,6 @@ function saveList(repo: Repo, ids: number[]): void {
   repo.setMeta(LIST_KEY, JSON.stringify([...new Set(ids)]));
 }
 
-/** Кому в личке уже сказали про техработы и когда (в памяти: после перезапуска скажем ещё раз). */
-const noticed = new Map<number, number>();
-
 /** Пропустить ли этот апдейт при включённых техработах. */
 function allowed(ctx: BotContext): boolean {
   if (ctx.isAdmin) return true;
@@ -66,16 +61,8 @@ techtimeGate.use(async (ctx, next) => {
   // Только личка: группы и каналы живут как раньше; inline-запрос чата не имеет.
   const privateChat = ctx.chat?.type === "private";
   if (!privateChat || !(ctx.message || ctx.editedMessage || ctx.callbackQuery) || !techOn(ctx.deps.repo) || allowed(ctx)) return next();
-  const uid = ctx.from!.id;
-  if (ctx.callbackQuery) {
-    // Нажатие кнопки ждёт ответа (иначе крутится), поэтому всплывашка — каждый раз.
-    await ctx.answerCallbackQuery({ text: TECH_TEXT, show_alert: true });
-    return;
-  }
-  const now = Date.now();
-  if (now - (noticed.get(uid) ?? 0) < TECH_NOTICE_MS) return;
-  noticed.set(uid, now);
-  await ctx.reply(TECH_TEXT);
+  // Тишина. На кнопку — пустой ответ (без текста), чтобы она не крутилась; старое нажатие Telegram не примет — не страшно.
+  if (ctx.callbackQuery) await ctx.answerCallbackQuery().catch(() => undefined);
 });
 
 export const techtimeHandlers = new Composer<BotContext>();
@@ -95,7 +82,7 @@ function statusText(repo: Repo): string {
   const list = techList(repo);
   return [
     `<b>Техработы: ${on ? "включены 🛠" : "выключены"}</b>`,
-    on ? "В личке бот отвечает только админам и людям из списка. Остальным — «бот на техработах» (не чаще раза в 10 минут)." : "Бот отвечает всем как обычно.",
+    on ? "В личке бот отвечает только админам и людям из списка. Остальным бот не отвечает ничем." : "Бот отвечает всем как обычно.",
     "",
     list.length ? `<b>Список техработ (${list.length}):</b>\n${list.map((u) => `• ${describe(repo, u)}`).join("\n")}` : "Список техработ пуст: пускаю только админов.",
     "",
@@ -120,7 +107,6 @@ function resolve(repo: Repo, who: string, max: boolean): number | null {
 
 function toggle(repo: Repo, on: boolean): void {
   setTechOn(repo, on);
-  noticed.clear();
   logger.info({ on, list: techList(repo).length }, "техработы");
 }
 
