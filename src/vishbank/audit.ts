@@ -48,7 +48,7 @@ export interface AuditInput {
   sequence?: number;
 }
 
-const KINDS = new Set(["import", "earn", "penalty", "fix", "spend", "refund", "transfer_out", "transfer_in"]);
+const KINDS = new Set(["import", "earn", "prize", "penalty", "fix", "spend", "refund", "transfer_out", "transfer_in"]);
 const MAX_PROBLEMS = 200;
 
 export function auditLedger(a: AuditInput): AuditResult {
@@ -113,6 +113,13 @@ export function auditLedger(a: AuditInput): AuditResult {
         // Перенос из таблицы: баланс может быть меньше рейтинга (часть уже обменяли до ВИШБанка).
         if (o.kind === "earn" ? o.balance !== o.rating : o.balance < 0 || o.balance > o.rating) add("error", o.id, `Строка ${o.id}: в баланс ${o.balance}, в рейтинг ${o.rating} — ${o.kind === "earn" ? "должно быть поровну" : "баланс больше рейтинга"}.`);
         if (o.kind === "earn" && o.rating <= 0) add("error", o.id, `Строка ${o.id}: начисление ${o.rating} — не больше нуля.`);
+        break;
+      case "prize":
+        // Розыгрыш (решение 174): только баланс, только спецформой председателя.
+        t.inbound += o.balance;
+        if (o.balance <= 0) add("error", o.id, `Строка ${o.id}: розыгрыш ${o.balance} — не больше нуля.`);
+        if (ref !== "head") add("error", o.id, `Строка ${o.id}: розыгрыш не через спецформу председателя.`);
+        if (o.balance > HEAD_AWARD_MAX) add("error", o.id, `Строка ${o.id}: розыгрыш ${o.balance} — больше ${HEAD_AWARD_MAX}.`);
         break;
       case "penalty":
         stats.penalties -= o.rating;
@@ -184,10 +191,10 @@ export function auditLedger(a: AuditInput): AuditResult {
     }
 
     // Кто провёл.
-    if ((o.kind === "earn" || o.kind === "penalty" || o.kind === "fix") && o.actorId !== null) {
-      if (o.kind === "earn" && o.ref === "head" && a.canHead && !a.canHead(o.actorId)) add("warn", o.id, `Строка ${o.id}: спецначисление провёл ${o.actorId} — сейчас не глава комитета и не админ.`);
+    if ((o.kind === "earn" || o.kind === "prize" || o.kind === "penalty" || o.kind === "fix") && o.actorId !== null) {
+      if ((o.kind === "earn" || o.kind === "prize") && o.ref === "head" && a.canHead && !a.canHead(o.actorId)) add("warn", o.id, `Строка ${o.id}: спецначисление провёл ${o.actorId} — сейчас не председатель и не админ.`);
       if (!a.canAward(o.actorId)) add("warn", o.id, `Строка ${o.id}: провёл ${o.actorId} — сейчас не в оргкомитете и не админ (мог выйти из оргкомитета позже).`);
-      if (o.kind === "earn" && m && m.userId !== null && m.userId === o.actorId) add("error", o.id, `Строка ${o.id}: начислил сам себе (карта ${card(o.memberId)}).`);
+      if ((o.kind === "earn" || o.kind === "prize") && m && m.userId !== null && m.userId === o.actorId) add("error", o.id, `Строка ${o.id}: начислил сам себе (карта ${card(o.memberId)}).`);
     }
     if ((o.kind === "transfer_out" || o.kind === "spend") && m && o.actorId !== null && m.userId !== null && o.actorId !== m.userId) add("error", o.id, `Строка ${o.id}: списание с карты ${card(o.memberId)} провёл не её владелец.`);
   });
@@ -208,13 +215,13 @@ export function auditLedger(a: AuditInput): AuditResult {
     const c = card(Number(id));
     if (t.b < 0) add("error", null, `Карта ${c}, ${year}/${Number(year) + 1}: баланс ${t.b} — ниже нуля.`);
     if (t.r < 0) add("error", null, `Карта ${c}, ${year}/${Number(year) + 1}: рейтинг ${t.r} — ниже нуля.`);
-    if (t.b > t.r + t.inbound) add("error", null, `Карта ${c}, ${year}/${Number(year) + 1}: на балансе ${t.b}, а заработано ${t.r} и пришло переводами ${t.inbound}.`);
+    if (t.b > t.r + t.inbound) add("error", null, `Карта ${c}, ${year}/${Number(year) + 1}: на балансе ${t.b}, а заработано ${t.r} и пришло переводами и розыгрышами ${t.inbound}.`);
   }
   return { ok: !problems.some((p) => p.level === "error"), seal, problems, stats };
 }
 
 const CSV_HEAD = ["строка", "когда (UTC)", "учебный год", "вид", "карта", "ФИО", "группа", "баланс", "рейтинг", "направление", "за что / кому", "основание", "провёл (id)", "отпечаток"];
-const KIND_RU: Record<string, string> = { import: "перенос", earn: "начисление", penalty: "штраф", fix: "исправление", spend: "обмен", refund: "возврат", transfer_out: "перевод: ушло", transfer_in: "перевод: пришло" };
+const KIND_RU: Record<string, string> = { import: "перенос", earn: "начисление", prize: "розыгрыш", penalty: "штраф", fix: "исправление", spend: "обмен", refund: "возврат", transfer_out: "перевод: ушло", transfer_in: "перевод: пришло" };
 
 function cell(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);

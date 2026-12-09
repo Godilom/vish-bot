@@ -27,12 +27,16 @@ import {
   pointsLabel,
   semesterStartIso,
   shortName,
+  SYSTEM_MONTH_MAX,
   todayIso,
   vishenok,
   yearEndIso,
 } from "./rules.js";
 import type { Claim, Item, Member, Op, Order, VbStore } from "./store.js";
 import { auditLedger, ledgerCsv, totalsCsv, type AuditResult } from "./audit.js";
+import { VbFileError, type VbFileKind, type VbFiles } from "./files.js";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import QRCode from "qrcode";
 
 export class VbError extends Error {}
 
@@ -59,6 +63,12 @@ export interface VbDeps {
   groupChangedAt?: (userId: number) => string | null;
   /** Файлы человеку в бот (аудит: журнал и итоги в CSV). */
   sendFiles?: (userId: number, files: Array<{ name: string; body: string }>, caption: string) => void;
+  /** Файлы подтверждения и фото выдачи (решение 174); без них — только ссылка текстом. */
+  files?: VbFiles | null;
+  /** Секрет подписи QR карты (решение 175): QR с чужим номером без подписи не откроется. */
+  qrSecret?: string;
+  /** Ники ботов для ссылок «открыть ВИШБанк» из QR: t.me/бот?startapp=… и max.ru/бот?startapp=… */
+  appLinks?: () => { tg: string | null; max: string | null; web: string | null };
   now?: () => number;
 }
 
@@ -79,6 +89,7 @@ type Json = Record<string, unknown>;
 const OP_TITLES: Record<string, string> = {
   import: "Перенос из таблицы премии",
   earn: "Начисление",
+  prize: "Розыгрыш",
   penalty: "Штраф",
   fix: "Исправление",
   spend: "Обмен на мерч",
@@ -131,6 +142,11 @@ export class VishBank {
     return staff ? staff.has(m.userId) : this.d.store.staffCourse(m.userId) !== null;
   }
 
+  /** Отчислен (п. 3.14): рейтинг обнулён, обмен закрыт. */
+  private expelled(m: Member): boolean {
+    return m.expelledAt !== null;
+  }
+
   /** Карта, которую человек завёл сам и которую ещё не подтвердили, — не участник: ни рейтинга, ни командных баллов. */
   private unverified(m: Member): boolean {
     return m.selfMade && m.linkState !== "confirmed";
@@ -181,7 +197,11 @@ export class VishBank {
       return { ...common, me: null, onboarding: { groupKey: g, groupTitle: g ? this.groupTitle(g) : null } };
     }
     const year = this.year();
-    const { balance, rating } = this.d.store.totals(m.id, year);
+    const expelled = this.expelled(m);
+    const t0 = this.d.store.totals(m.id, year);
+    const balance = t0.balance;
+    // п. 3.14: при отчислении рейтинг обнуляется.
+    const rating = expelled ? 0 : t0.rating;
     const course = this.courseOf(m);
     const ratings = this.d.store.ratings(year);
     const staffSet = this.d.store.staffIds();
@@ -190,17 +210,18 @@ export class VishBank {
     const board = (filter: (x: Member) => boolean) => {
       const rows = this.d.store
         .allMembers()
-        .filter((x) => filter(x) && !this.organizer(x, staffSet) && !this.unverified(x))
+        .filter((x) => filter(x) && !this.organizer(x, staffSet) && !this.unverified(x) && !this.expelled(x))
         .map((x) => ({ m: x, r: ratings.get(x.id) ?? 0 }))
         .filter((x) => x.r > 0 || x.m.id === m.id)
         .sort((a, b) => b.r - a.r || a.m.fio.localeCompare(b.m.fio));
       // С нулём места нет: «1-е место» у всех новичков в начале года — неправда.
-      const place = organizer || rating <= 0 ? 0 : 1 + rows.filter((x) => x.r > rating).length;
+      const place = organizer || expelled || rating <= 0 ? 0 : 1 + rows.filter((x) => x.r > rating).length;
       const above = rows.filter((x) => x.r > rating).map((x) => x.r);
       const gap = above.length ? Math.min(...above) - rating : 0;
       // Место, которое даст этот шаг: делящие одно место считаются вместе.
       const nextPlace = above.length ? 1 + rows.filter((x) => x.r > Math.min(...above)).length : 0;
-      const top = rows.slice(0, 10).map((x) => ({ place: 1 + rows.filter((y) => y.r > x.r).length, name: x.m.id === m.id ? "Ты" : shortName(x.m.fio), group: this.groupTitle(x.m.groupKey), rating: x.r, me: x.m.id === m.id }));
+      // Весь список, а не только десятка: результаты рейтинга — в общем доступе (п. 3.8).
+      const top = rows.map((x) => ({ place: 1 + rows.filter((y) => y.r > x.r).length, name: x.m.id === m.id ? "Ты" : shortName(x.m.fio), group: this.groupTitle(x.m.groupKey), rating: x.r, me: x.m.id === m.id }));
       if (place && !top.some((x) => x.me)) top.push({ place, name: "Ты", group: this.groupTitle(m.groupKey), rating, me: true });
       return { place, size: rows.length, gap, nextPlace, top };
     };
@@ -225,6 +246,7 @@ export class VishBank {
         balance,
         rating,
         organizer,
+        expelled,
       },
       rating: { course: board((x) => this.courseOf(x) === course), all: board(() => true) },
       // Ждущие заявки — сверху, дальше всё по времени.
@@ -247,6 +269,7 @@ export class VishBank {
     const out: Json[] = [];
     for (const o of ops) {
       if (o.kind === "earn" && o.actorId !== v.uid) out.push({ at: o.createdAt, kind: "earn", category: o.category, title: `+${o.rating} ${vishenok(o.rating)}`, text: o.title ?? "Начисление" });
+      else if (o.kind === "prize" && o.actorId !== v.uid) out.push({ at: o.createdAt, kind: "earn", category: "prize", title: `+${o.balance} ${vishenok(o.balance)}`, text: `${o.title ?? "Розыгрыш"} · только для обмена` });
       else if (o.kind === "import") out.push({ at: o.createdAt, kind: "earn", category: null, title: `+${o.rating} ${vishenok(o.rating)}`, text: "Перенесено из таблицы премии" });
       else if (o.kind === "penalty") out.push({ at: o.createdAt, kind: "penalty", category: null, title: `Штраф ${o.rating}`, text: o.title ?? "" });
       else if (o.kind === "fix") out.push({ at: o.createdAt, kind: "penalty", category: null, title: `Исправление ${o.rating}`, text: o.title ?? "" });
@@ -376,9 +399,10 @@ export class VishBank {
 
   // ---------- заявка ----------
 
-  claim(v: Viewer, body: { title?: unknown; date?: unknown; category?: unknown; level?: unknown; proof?: unknown }): Json {
+  claim(v: Viewer, body: { title?: unknown; date?: unknown; category?: unknown; level?: unknown; proof?: unknown; file?: unknown }): Json {
     const m = this.mine(v, false);
     if (this.organizer(m)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1 Положения).");
+    if (this.expelled(m)) throw new VbError("Карта закрыта: при отчислении рейтинг обнуляется (п. 3.14 Положения).");
     const title = String(body.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (title.length < 3) throw new VbError("Напиши, что было: «Олимпиада по физике».");
     const date = String(body.date ?? "");
@@ -388,11 +412,13 @@ export class VishBank {
     const lvl = levelOf(String(body.level ?? ""));
     if (!cat || cat.special || !lvl || !lvl.claim) throw new VbError("Выбери направление и за что баллы.");
     const proof = String(body.proof ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-    if (proof.length < 5) throw new VbError("Добавь подтверждение: ссылку на пост или фото, или кто из организаторов подтвердит.");
+    const fileId = body.file === undefined || body.file === null || body.file === "" ? null : Number(body.file);
+    if (fileId !== null) this.ownFile(v, fileId, ["image", "pdf", "video"]);
+    if (fileId === null && proof.length < 5) throw new VbError("Добавь подтверждение: файл (фото, скриншот, PDF) или ссылку, или кто из организаторов подтвердит.");
     const same = this.d.store.similarClaim(m.id, date, lvl.id, proof);
     if (same) throw new VbError(same.state === "approved" ? "За это уже начислили: такая заявка одобрена." : "Такая заявка уже ждёт оргкомитет.");
     if (this.d.store.claimsOf(m.id, 50).filter((c) => c.state === "pending").length >= PENDING_CLAIMS_LIMIT) throw new VbError(`У тебя уже ${PENDING_CLAIMS_LIMIT} заявок ждут старосту — дождись решения.`);
-    const id = this.d.store.addClaim({ memberId: m.id, title, eventDate: date, category: cat.id, level: lvl.id, points: lvl.points, proof });
+    const id = this.d.store.addClaim({ memberId: m.id, title, eventDate: date, category: cat.id, level: lvl.id, points: lvl.points, proof, fileId });
     logger.info({ claim: id, member: m.id, points: lvl.points }, "вишбанк: заявка");
     this.sayStaff(this.courseOf(m), `🍒 Заявка на ВИШенки: ${esc(initials(m.fio))}, ${esc(this.groupTitle(m.groupKey))} · ${pointsLabel(lvl)}. Проверь в «Оргкомитет».`);
     return { ok: true, id, points: lvl.points, max: lvl.max };
@@ -403,6 +429,7 @@ export class VishBank {
   order(v: Viewer, itemId: number): Json {
     const m = this.mine(v, true);
     if (this.organizer(m)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1): мерч — для участников.");
+    if (this.expelled(m)) throw new VbError("Обмен закрыт: при отчислении он прекращается (п. 3.14 Положения).");
     const year = this.year();
     return this.d.store.tx(() => {
       const item = this.d.store.item(itemId);
@@ -454,7 +481,7 @@ export class VishBank {
       list = this.d.store.allMembers().filter((x) => normName(x.fio).startsWith(n));
     }
     const found = list
-      .filter((x) => x.id !== me.id && x.linkState === "confirmed" && !this.organizer(x))
+      .filter((x) => x.id !== me.id && x.linkState === "confirmed" && !this.organizer(x) && !this.expelled(x))
       .slice(0, 8)
       .map((x) => ({ id: x.id, name: initials(x.fio), group: this.groupTitle(x.groupKey), mine: x.groupKey === me.groupKey }));
     return { found };
@@ -464,8 +491,9 @@ export class VishBank {
     if (!this.d.transfers) throw new VbError("Переводы пока выключены.");
     const me = this.mine(v, true);
     const to = this.d.store.member(Number(body.to));
-    if (!to || to.id === me.id || to.linkState !== "confirmed" || this.organizer(to)) throw new VbError("Получатель не найден.");
+    if (!to || to.id === me.id || to.linkState !== "confirmed" || this.organizer(to) || this.expelled(to)) throw new VbError("Получатель не найден.");
     if (this.organizer(me)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1).");
+    if (this.expelled(me)) throw new VbError("Обмен закрыт: при отчислении он прекращается (п. 3.14 Положения).");
     const amount = Number(body.amount);
     if (!Number.isInteger(amount) || amount < 1) throw new VbError("Сколько перевести?");
     const message = String(body.message ?? "").replace(/\s+/g, " ").trim().slice(0, 100) || null;
@@ -522,7 +550,7 @@ export class VishBank {
       .filter((x): x is { c: Claim; m: Member } => !!x.m)
       .map(({ c, m }) => {
         const t = this.d.store.totals(m.id, academicYear(Date.parse(`${c.eventDate}T12:00:00Z`)));
-        return { id: c.id, who: m.fio, group: this.groupTitle(m.groupKey), title: c.title, date: c.eventDate, category: categoryOf(c.category)?.title ?? c.category, level: levelOf(c.level)?.title ?? c.level, levelId: c.level, points: c.points, max: Math.max(c.points, levelOf(c.level)?.max ?? c.points), proof: c.proof, organizer: this.organizer(m), rating: t.rating, at: c.createdAt };
+        return { id: c.id, who: m.fio, group: this.groupTitle(m.groupKey), title: c.title, date: c.eventDate, category: categoryOf(c.category)?.title ?? c.category, level: levelOf(c.level)?.title ?? c.level, levelId: c.level, points: c.points, max: Math.max(c.points, levelOf(c.level)?.max ?? c.points), proof: c.proof, file: this.fileView(c.fileId), organizer: this.organizer(m), self: m.userId === v.uid, rating: t.rating, at: c.createdAt };
       });
     const links = this.d.store
       .pendingLinks()
@@ -548,6 +576,8 @@ export class VishBank {
     const m = c ? this.d.store.member(c.memberId) : null;
     if (!c || !m || !this.inScope(scope, m)) throw new VbError("Заявка не найдена.");
     if (this.organizer(m)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1). Отклони заявку.");
+    if (m.userId === v.uid) throw new VbError("Свою заявку одобряет другой член оргкомитета.");
+    if (this.expelled(m)) throw new VbError("Студент отчислен: начислять нельзя (п. 3.14). Отклони заявку.");
     // Оргкомитет может поправить ошибочный уровень награды (студент выбрал «Регион», а грамота городская).
     const newLvl = levelRaw ? levelOf(String(levelRaw)) : undefined;
     if (levelRaw && (!newLvl || !newLvl.claim)) throw new VbError("Такого уровня нет.");
@@ -604,20 +634,28 @@ export class VishBank {
     return { id: o.id, who: m.fio, group: this.groupTitle(m.groupKey), title: this.d.store.item(o.itemId)?.title ?? "мерч", price: o.price };
   }
 
-  /** Выдача мерча по коду, который назвал студент; id — заказ, который показали при проверке кода. */
-  issue(v: Viewer, codeRaw: unknown, idRaw?: unknown): Json {
+  /**
+   * Выдача мерча по коду, который назвал студент; id — заказ, который показали при проверке кода.
+   * photo — фото или видео выдачи (раздел 4 Положения: любая выдача приза — с фото- или
+   * видеофиксацией). Без файла выдать нельзя, если файлы включены.
+   */
+  issue(v: Viewer, codeRaw: unknown, idRaw?: unknown, photoRaw?: unknown): Json {
     const scope = this.scopeOrThrow(v);
     const code = String(codeRaw ?? "").replace(/\D/g, "");
     const o = code.length === 4 ? this.d.store.orderByCode(code) : null;
     const m = o ? this.d.store.member(o.memberId) : null;
     if (!o || !m || !this.inScope(scope, m)) throw new VbError("Такого кода нет среди ждущих выдачи.");
     if (idRaw !== undefined && idRaw !== null && Number(idRaw) !== o.id) throw new VbError("Код сменился — проверь его ещё раз.");
-    if (!this.d.store.closeOrder(o.id, "issued", v.uid)) throw new VbError("Заказ уже выдан или отменён.");
+    if (this.expelled(m)) throw new VbError("Студент отчислен: обмен прекращается (п. 3.14). Сними бронь.");
+    const photo = photoRaw === undefined || photoRaw === null || photoRaw === "" ? null : Number(photoRaw);
+    if (photo === null && this.d.files) throw new VbError("Сфотографируй выдачу: по Положению каждая выдача приза — с фото или видео.");
+    if (photo !== null) this.ownFile(v, photo, ["image", "video"]);
+    if (!this.d.store.closeOrder(o.id, "issued", v.uid, photo)) throw new VbError("Заказ уже выдан или отменён.");
     const title = this.d.store.item(o.itemId)?.title ?? "мерч";
     logger.info({ order: o.id }, "вишбанк: выдано");
     this.say(m.userId, `🍒 Выдано: ${esc(title)}. Спасибо, что участвуешь!`);
-    // п. 4.7: выдача — с фото или видео и постом в соцсетях ВИШ под #вишенка_виш.
-    return { ok: true, who: initials(m.fio), title, reminder: "Сфотографируй выдачу для соцсетей ВИШ: #вишенка_виш" };
+    // Раздел 4: выдача — с фото или видео и постом в соцсетях ВИШ под #вишенка_виш.
+    return { ok: true, who: initials(m.fio), title, reminder: "Фото сохранено. Опубликуй его в соцсетях ВИШ с #вишенка_виш" };
   }
 
   /** Отменить бронь за студента (кончился мерч, не пришёл): баллы возвращаются. */
@@ -640,7 +678,7 @@ export class VishBank {
       .allMembers()
       .filter((m) => this.inScope(scope, m) && normName(m.fio).startsWith(n))
       .slice(0, 10)
-      .map((m) => ({ id: m.id, who: m.fio, group: this.groupTitle(m.groupKey) }));
+      .map((m) => ({ id: m.id, who: m.fio + (this.expelled(m) ? " (отчислен)" : ""), group: this.groupTitle(m.groupKey) }));
     return { found };
   }
 
@@ -659,11 +697,12 @@ export class VishBank {
     if (!m || !this.inScope(scope, m)) throw new VbError("Студент не найден.");
     const points = Number(body.points);
     if (!Number.isInteger(points) || points === 0) throw new VbError("Сколько Вишенок?");
-    if (points < -50) throw new VbError("Штраф — не больше 50 за раз.");
     let title = String(body.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
     // По виду деятельности подробности необязательны: в истории будет его название.
     if (title.length < 3 && !(points > 0 && body.level)) throw new VbError(points > 0 ? "За что начисляем?" : "Причина штрафа?");
     if (points > 0 && this.organizer(m)) throw new VbError("Члены оргкомитета в премии не участвуют (п. 1.5.1 Положения).");
+    if (m.userId === v.uid) throw new VbError("Себе начислять и себя штрафовать нельзя — это делает другой член оргкомитета.");
+    if (points > 0 && this.expelled(m)) throw new VbError("Студент отчислен: начислять нельзя (п. 3.14).");
     let cat: string | null = null;
     let ref: string | null = null;
     if (points > 0) {
@@ -676,8 +715,13 @@ export class VishBank {
         if (!c || c.special) throw new VbError("Выбери направление.");
         ref = `level:${lvl.id}`;
         if (title.length < 3) title = lvl.title;
+        // Системная работа — 2–5 в месяц, а не за каждый раз (Приложение № 1).
+        if (lvl.id === "system") {
+          const done = this.d.store.systemSince(m.id, this.monthStartIso());
+          if (done + points > SYSTEM_MONTH_MAX) throw new VbError(done >= SYSTEM_MONTH_MAX ? `За системную работу в этом месяце уже начислено ${done} — больше ${SYSTEM_MONTH_MAX} в месяц нельзя (Приложение № 1).` : `За системную работу в этом месяце уже ${done}: можно ещё не больше ${SYSTEM_MONTH_MAX - done}.`);
+        }
       } else {
-        if (!this.isHead(v.uid)) throw new VbError("Начисление без вида деятельности — только у главы комитета. Выбери, за что.");
+        if (!this.isHead(v.uid)) throw new VbError("Начисление без вида деятельности — только у председателя оргкомитета. Выбери, за что.");
         if (!c) throw new VbError("Выбери категорию.");
         if (points > HEAD_AWARD_MAX) throw new VbError(`Не больше ${HEAD_AWARD_MAX} за раз — если нужно больше, проведи двумя строками.`);
         ref = "head";
@@ -692,11 +736,14 @@ export class VishBank {
         const t = this.d.store.totals(m.id, year);
         // Вычтенное «возвращается в банк» (п. 3.13); баланс ниже нуля не уходит.
         this.d.store.addOp({ memberId: m.id, year, kind: "penalty", balance: -Math.min(-delta, Math.max(0, t.balance)), rating: delta, title, actorId: v.uid });
+      } else if (cat === "prize") {
+        // Розыгрыш — приз, а не заработанное: только в баланс для обмена (п. 3.3, решение 174).
+        this.d.store.addOp({ memberId: m.id, year, kind: "prize", balance: points, rating: 0, category: cat, title, ref, actorId: v.uid });
       } else this.d.store.addOp({ memberId: m.id, year, kind: "earn", balance: points, rating: points, category: cat, title, ref, actorId: v.uid });
       if (nonce) this.d.store.markNonce(nonce);
     });
     logger.info({ member: m.id, points: delta }, "вишбанк: ручное начисление");
-    this.say(m.userId, delta > 0 ? `🍒 <b>+${delta} ${vishenok(delta)}</b>: ${esc(title)}.` : `🍒 Штраф ${delta} ${vishenok(delta)}: ${esc(title)}.`);
+    this.say(m.userId, delta > 0 ? `🍒 <b>+${delta} ${vishenok(delta)}</b>: ${esc(title)}.${cat === "prize" ? "\nЭто приз розыгрыша: только для обмена, рейтинг не меняется." : ""}` : `🍒 Штраф ${delta} ${vishenok(delta)}: ${esc(title)}.`);
     return { ok: true, points: delta, asked: points };
   }
 
@@ -711,8 +758,10 @@ export class VishBank {
     const scope = this.scopeOrThrow(v);
     const m = this.d.store.member(memberId);
     if (!m || !this.inScope(scope, m)) throw new VbError("Студент не найден.");
+    const head = this.isHead(v.uid);
     const ops = this.d.store
       .earnOps(m.id, this.year())
+      .filter((o) => head || o.actorId === v.uid)
       .map((o) => ({ id: o.id, at: o.createdAt, title: o.kind === "import" ? OP_TITLES.import : (o.title ?? OP_TITLES.earn), points: o.rating, left: o.rating - this.d.store.fixedOf(o.id) }))
       .filter((o) => o.left > 0);
     return { ops };
@@ -728,6 +777,9 @@ export class VishBank {
     const src = this.d.store.op(Number(body.op));
     const m = src ? this.d.store.member(src.memberId) : null;
     if (!src || !m || !this.inScope(scope, m) || (src.kind !== "earn" && src.kind !== "import")) throw new VbError("Такого начисления нет.");
+    // Исправляет тот, кто ошибся, или председатель: иначе «исправление» стало бы штрафом в обход п. 3.12.
+    if (src.actorId !== v.uid && !this.isHead(v.uid)) throw new VbError("Исправить начисление может тот, кто его провёл, или председатель оргкомитета. Если это нарушение — это штраф (п. 3.12).");
+    if (m.userId === v.uid) throw new VbError("Свои начисления исправляет другой член оргкомитета.");
     const title = String(body.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (title.length < 3) throw new VbError("Что исправляем? Например: «начислили не тому».");
     const nonce = this.nonce(v, body.nonce);
@@ -780,7 +832,8 @@ export class VishBank {
     const points = levelOf("team")!.points;
     const year = this.year();
     const staffSet = this.d.store.staffIds();
-    const members = this.d.store.membersOfGroup(g.key).filter((m) => !this.organizer(m, staffSet) && !this.unverified(m));
+    // Себе через командное не начисляют: того, кто проводит, в списке нет.
+    const members = this.d.store.membersOfGroup(g.key).filter((m) => !this.organizer(m, staffSet) && !this.unverified(m) && !this.expelled(m) && m.userId !== v.uid);
     if (!members.length) throw new VbError("В списке премии этой группы никого нет.");
     this.d.store.tx(() => {
       for (const m of members) this.d.store.addOp({ memberId: m.id, year, kind: "earn", balance: points, rating: points, category: cat, title: `${title}, командное`, ref: `team:${g.key}`, actorId: v.uid });
@@ -789,6 +842,144 @@ export class VishBank {
     logger.info({ count: members.length, points }, "вишбанк: командное начисление");
     for (const m of members) this.say(m.userId, `🍒 <b>+${points} ${vishenok(points)}</b> всей группе: ${esc(title)}.`);
     return { ok: true, count: members.length, points, group: g.title };
+  }
+
+  // ---------- файлы (решение 174) ----------
+
+  private files(): VbFiles {
+    if (!this.d.files) throw new VbError("Загрузка файлов выключена — пришли ссылку.");
+    return this.d.files;
+  }
+
+  /** Файл загрузил этот человек, он подходящего вида и ещё никуда не приложен. */
+  private ownFile(v: Viewer, id: number, kinds: readonly VbFileKind[]): void {
+    const f = Number.isInteger(id) && id > 0 ? this.d.store.file(id) : null;
+    if (!f || f.ownerUid !== v.uid) throw new VbError("Файл не найден — загрузи его ещё раз.");
+    const kind: VbFileKind = f.mime === "application/pdf" ? "pdf" : f.mime.startsWith("video/") ? "video" : "image";
+    if (!kinds.includes(kind)) throw new VbError("Здесь нужен другой файл: фото или видео.");
+    if (this.d.store.fileUsed(id)) throw new VbError("Этот файл уже приложен — загрузи его ещё раз.");
+  }
+
+  private fileView(id: number | null): Json | null {
+    const f = id === null ? null : this.d.store.file(id);
+    return f ? { id: f.id, name: f.name, mime: f.mime, size: f.size } : null;
+  }
+
+  private wrapFile<T>(fn: () => T): T {
+    try {
+      return fn();
+    } catch (err) {
+      if (err instanceof VbFileError) throw new VbError(err.message);
+      throw err;
+    }
+  }
+
+  /** Начать загрузку: файл идёт кусками (прокси хостинга режет тело больше 1 МБ). */
+  fileStart(v: Viewer, body: { name?: unknown; size?: unknown; purpose?: unknown }): Json {
+    if (body.purpose === "issue") this.scopeOrThrow(v);
+    else this.mine(v, false);
+    return this.wrapFile(() => this.files().start(v.uid, body.name, body.size, this.now()));
+  }
+
+  filePart(v: Viewer, body: { upload?: unknown; index?: unknown; data?: unknown }): Json {
+    return this.wrapFile(() => this.files().part(v.uid, String(body.upload ?? ""), body.index, body.data));
+  }
+
+  /** Собрать файл: для заявки — фото, PDF или видео; для выдачи — фото или видео. */
+  fileDone(v: Viewer, body: { upload?: unknown; purpose?: unknown }): Json {
+    const kinds: VbFileKind[] = body.purpose === "issue" ? ["image", "video"] : ["image", "pdf", "video"];
+    const f = this.wrapFile(() => this.files().finish(v.uid, String(body.upload ?? ""), kinds));
+    const row = this.d.store.addFile({ ownerUid: v.uid, key: f.key, name: f.name, mime: f.type.mime, size: f.size });
+    logger.info({ file: row.id, bytes: f.size }, "вишбанк: файл загружен");
+    return { file: { id: row.id, name: row.name, mime: row.mime, size: row.size } };
+  }
+
+  /** Ссылка на файл на 15 минут: хозяину и оргкомитету курса того, чья заявка или выдача. */
+  fileUrl(v: Viewer, id: number): Json {
+    const f = this.d.store.file(id);
+    if (!f) throw new VbError("Файл не найден.");
+    if (f.ownerUid !== v.uid) {
+      const scope = this.scopeOrThrow(v);
+      const mid = this.d.store.fileMember(id);
+      const m = mid === null ? null : this.d.store.member(mid);
+      if (!m || !this.inScope(scope, m)) throw new VbError("Файл не найден.");
+    }
+    return { url: this.files().url(f.key, this.now()), mime: f.mime, name: f.name };
+  }
+
+  /** Отдать файл по подписанной ссылке (GET /vb/f/…). */
+  fileBody(key: string, e: string | null, s: string | null): { body: Buffer; mime: string } | null {
+    return this.d.files?.read(key, e, s, this.now()) ?? null;
+  }
+
+  // ---------- QR карты (решение 175) ----------
+
+  private qrSig(cardNo: string): string {
+    return createHmac("sha256", this.d.qrSecret ?? "vb-qr").update(`card:${cardNo}`).digest("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 12);
+  }
+
+  /** Параметр ссылки из QR: «c» + номер карты + подпись (только буквы и цифры — годится для startapp). */
+  qrToken(cardNo: string): string {
+    return `c${cardNo}${this.qrSig(cardNo)}`;
+  }
+
+  /** QR своей карты: ссылка открывает ВИШБанк в том же мессенджере; SVG рисуем на сервере. */
+  cardQr(v: Viewer, platformRaw: unknown): Json {
+    const m = this.mine(v, false);
+    const token = this.qrToken(m.cardNo);
+    const l = this.d.appLinks?.() ?? { tg: null, max: null, web: null };
+    const link = platformRaw === "max" && l.max ? `${l.max}?startapp=${token}` : l.tg ? `${l.tg}?startapp=${token}` : l.web ? `${l.web}?start=${token}` : token;
+    const qr = QRCode.create(link, { errorCorrectionLevel: "M" });
+    const n = qr.modules.size;
+    let d = "";
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.modules.get(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#1F1A1C" d="${d}"/></svg>`;
+    return { svg, link, token };
+  }
+
+  /**
+   * Кто-то отсканировал QR карты. Подпись не сошлась — «QR не ВИШБанка».
+   * Оргкомитет курса этого студента — сразу в «Начислить» с ним; остальные видят,
+   * чья карта (проверка, что QR рабочий), перевод — только если переводы включены.
+   */
+  scan(v: Viewer, tokenRaw: unknown): Json {
+    const m0 = /^c(\d{8})([A-Za-z0-9]{12})$/.exec(String(tokenRaw ?? "").trim());
+    const want = m0 ? Buffer.from(this.qrSig(m0[1]!)) : null;
+    if (!m0 || !want || want.length !== m0[2]!.length || !timingSafeEqual(want, Buffer.from(m0[2]!))) throw new VbError("Это не QR ВИШ-карты или он испорчен.");
+    const m = this.d.store.memberByCard(m0[1]!);
+    if (!m) throw new VbError("Такой карты нет.");
+    const card = { id: m.id, name: initials(m.fio), group: this.groupTitle(m.groupKey), cardNo: m.cardNo, active: m.linkState === "confirmed" && !this.expelled(m) };
+    if (m.userId === v.uid) return { mode: "self", card };
+    const scope = this.staffScope(v.uid);
+    if (scope !== null && this.inScope(scope, m)) return { mode: "staff", card, member: { id: m.id, who: m.fio + (this.expelled(m) ? " (отчислен)" : ""), group: this.groupTitle(m.groupKey) } };
+    const me = this.d.store.memberByUser(v.uid);
+    const canTransfer = this.d.transfers && !!me && me.linkState === "confirmed" && !this.expelled(me) && !this.organizer(me) && card.active && !this.organizer(m);
+    return { mode: "view", card, canTransfer };
+  }
+
+  // ---------- отчисление (п. 3.14) ----------
+
+  /**
+   * Отметить отчисление по номеру карты (или снять отметку — восстановили, ошиблись).
+   * Рейтинг обнуляется (в рейтинге его нет, на карте 0), обмен и переводы закрыты,
+   * брони снимаются с возвратом мерча на склад. Журнал не трогается: при
+   * восстановлении всё возвращается как было.
+   */
+  setExpelled(cardRaw: string, yes: boolean, by: number): { ok: boolean; cancelled: number; course: number } | null {
+    const m = this.d.store.memberByCard(cardRaw.replace(/\D/g, ""));
+    if (!m) return null;
+    if (yes === this.expelled(m)) return { ok: false, cancelled: 0, course: this.courseOf(m) };
+    let cancelled = 0;
+    this.d.store.tx(() => {
+      this.d.store.setExpelled(m.id, yes ? new Date(this.now()).toISOString() : null);
+      if (yes)
+        for (const o of this.d.store.ordersOf(m.id, 100).filter((x) => x.state === "booked")) {
+          this.refund(o, by, "Бронь снята: отчисление");
+          cancelled++;
+        }
+    });
+    logger.info({ member: m.id, yes, cancelled }, "вишбанк: отчисление");
+    return { ok: true, cancelled, course: this.courseOf(m) };
   }
 
   // ---------- аудит (решение 168) ----------
@@ -902,7 +1093,7 @@ export class VishBank {
         const groups = parts[1] ? findGroup(parts[1]) : [];
         const rating = Number(parts[2] ?? 0);
         const balance = parts[3] !== undefined && parts[3] !== "" ? Number(parts[3]) : rating;
-        if (!fio || groups.length !== 1 || !Number.isInteger(rating) || !Number.isInteger(balance) || rating < 0 || balance < 0) return void bad.push(i + 1);
+        if (!fio || groups.length !== 1 || !Number.isInteger(rating) || !Number.isInteger(balance) || rating < 0 || balance < 0 || balance > rating) return void bad.push(i + 1);
         const g = groups[0]!;
         let m = this.d.store.findMember(fio, g.key);
         if (!m) {
@@ -924,6 +1115,8 @@ function opView(o: Op): Json {
       return { ...base, title: o.title ?? OP_TITLES.earn, sub: categoryOf(o.category ?? "")?.title ?? "начисление", type: "earn" };
     case "import":
       return { ...base, title: OP_TITLES.import, sub: "заработано до ВИШБанка", type: "earn" };
+    case "prize":
+      return { ...base, title: o.title ?? OP_TITLES.prize, sub: "розыгрыш · только для обмена", type: "earn" };
     case "penalty":
       return { ...base, title: OP_TITLES.penalty, sub: o.title ?? "", type: "penalty" };
     case "fix":

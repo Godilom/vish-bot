@@ -11,7 +11,8 @@ import { nowIso } from "../db/index.js";
 const foldKey = (s: string): string => s.trim().toLocaleLowerCase("ru").replace(/ё/g, "е");
 
 export type LinkState = "none" | "pending" | "confirmed";
-export type OpKind = "import" | "earn" | "penalty" | "fix" | "spend" | "refund" | "transfer_out" | "transfer_in";
+/** prize — розыгрыш (решение 174): только в баланс для обмена, рейтинг не трогает (п. 3.3). */
+export type OpKind = "import" | "earn" | "prize" | "penalty" | "fix" | "spend" | "refund" | "transfer_out" | "transfer_in";
 export type ClaimState = "pending" | "approved" | "rejected";
 export type OrderState = "booked" | "issued" | "cancelled";
 
@@ -24,6 +25,8 @@ export interface Member {
   linkState: LinkState;
   /** Завёл сам («Меня нет в списке»), а не из таблицы премии или базы людей. */
   selfMade: boolean;
+  /** Отчислен (п. 3.14): когда отметили; null — учится. */
+  expelledAt: string | null;
 }
 
 export interface Op {
@@ -65,7 +68,20 @@ export interface Claim {
   reason: string | null;
   /** Подтверждение: ссылка, где лежит фото или скриншот, кто из организаторов подтвердит (п. 3.5). */
   proof: string | null;
+  /** Файл подтверждения (vb_files), если приложили файл, а не ссылку. */
+  fileId: number | null;
   decidedAt: string | null;
+  createdAt: string;
+}
+
+/** Файл, загруженный через ВИШБанк (решение 174). */
+export interface VbFile {
+  id: number;
+  ownerUid: number;
+  key: string;
+  name: string;
+  mime: string;
+  size: number;
   createdAt: string;
 }
 
@@ -88,6 +104,8 @@ export interface Order {
   createdAt: string;
   closedAt: string | null;
   closedBy: number | null;
+  /** Фото или видео выдачи (раздел 4 Положения). */
+  photoFileId: number | null;
 }
 
 interface MemberRow {
@@ -98,8 +116,9 @@ interface MemberRow {
   user_id: number | null;
   link_state: string;
   self_made?: number;
+  expelled_at?: string | null;
 }
-const toMember = (r: MemberRow): Member => ({ id: r.id, fio: r.fio, groupKey: r.group_key, cardNo: r.card_no, userId: r.user_id, linkState: r.link_state === "confirmed" ? "confirmed" : r.link_state === "pending" ? "pending" : "none", selfMade: r.self_made === 1 });
+const toMember = (r: MemberRow): Member => ({ id: r.id, fio: r.fio, groupKey: r.group_key, cardNo: r.card_no, userId: r.user_id, linkState: r.link_state === "confirmed" ? "confirmed" : r.link_state === "pending" ? "pending" : "none", selfMade: r.self_made === 1, expelledAt: r.expelled_at ?? null });
 
 interface OpRow {
   id: number;
@@ -128,10 +147,11 @@ interface ClaimRow {
   state: string;
   reason: string | null;
   proof?: string | null;
+  file_id?: number | null;
   decided_at?: string | null;
   created_at: string;
 }
-const toClaim = (r: ClaimRow): Claim => ({ id: r.id, memberId: r.member_id, title: r.title, eventDate: r.event_date, category: r.category, level: r.level, points: r.points, state: r.state as ClaimState, reason: r.reason, proof: r.proof ?? null, decidedAt: r.decided_at ?? null, createdAt: r.created_at });
+const toClaim = (r: ClaimRow): Claim => ({ id: r.id, memberId: r.member_id, title: r.title, eventDate: r.event_date, category: r.category, level: r.level, points: r.points, state: r.state as ClaimState, reason: r.reason, proof: r.proof ?? null, fileId: r.file_id ?? null, decidedAt: r.decided_at ?? null, createdAt: r.created_at });
 
 interface ItemRow {
   id: number;
@@ -153,8 +173,9 @@ interface OrderRow {
   created_at: string;
   closed_at?: string | null;
   closed_by?: number | null;
+  photo_file_id?: number | null;
 }
-const toOrder = (r: OrderRow): Order => ({ id: r.id, memberId: r.member_id, itemId: r.item_id, price: r.price, code: r.code, state: r.state as OrderState, createdAt: r.created_at, closedAt: r.closed_at ?? null, closedBy: r.closed_by ?? null });
+const toOrder = (r: OrderRow): Order => ({ id: r.id, memberId: r.member_id, itemId: r.item_id, price: r.price, code: r.code, state: r.state as OrderState, createdAt: r.created_at, closedAt: r.closed_at ?? null, closedBy: r.closed_by ?? null, photoFileId: r.photo_file_id ?? null });
 
 export interface NewOp {
   memberId: number;
@@ -314,7 +335,7 @@ export class VbStore {
   similarClaim(memberId: number, eventDate: string, level: string, proof: string): Claim | null {
     const key = foldKey(proof);
     const r = (this.db.prepare("SELECT * FROM vb_claims WHERE member_id = ? AND state <> 'rejected' ORDER BY id DESC").all(memberId) as ClaimRow[]).find(
-      (c) => (c.event_date === eventDate && c.level === level) || (!!c.proof && foldKey(c.proof) === key),
+      (c) => (c.event_date === eventDate && c.level === level) || (!!key && !!c.proof && foldKey(c.proof) === key),
     );
     return r ? toClaim(r) : null;
   }
@@ -379,11 +400,11 @@ export class VbStore {
   }
 
   // ---- заявки ----
-  addClaim(c: { memberId: number; title: string; eventDate: string; category: string; level: string; points: number; proof?: string | null }): number {
+  addClaim(c: { memberId: number; title: string; eventDate: string; category: string; level: string; points: number; proof?: string | null; fileId?: number | null }): number {
     return Number(
       this.db
-        .prepare("INSERT INTO vb_claims (member_id, title, event_date, category, level, points, proof, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(c.memberId, c.title, c.eventDate, c.category, c.level, c.points, c.proof ?? null, nowIso()).lastInsertRowid,
+        .prepare("INSERT INTO vb_claims (member_id, title, event_date, category, level, points, proof, file_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(c.memberId, c.title, c.eventDate, c.category, c.level, c.points, c.proof || null, c.fileId ?? null, nowIso()).lastInsertRowid,
     );
   }
 
@@ -484,8 +505,41 @@ export class VbStore {
     return (this.db.prepare("SELECT * FROM vb_orders WHERE state = 'booked' ORDER BY id").all() as OrderRow[]).map(toOrder);
   }
 
-  closeOrder(id: number, state: "issued" | "cancelled", by: number): boolean {
-    return this.db.prepare("UPDATE vb_orders SET state = ?, closed_at = ?, closed_by = ? WHERE id = ? AND state = 'booked'").run(state, nowIso(), by, id).changes > 0;
+  closeOrder(id: number, state: "issued" | "cancelled", by: number, photoFileId: number | null = null): boolean {
+    return this.db.prepare("UPDATE vb_orders SET state = ?, closed_at = ?, closed_by = ?, photo_file_id = ? WHERE id = ? AND state = 'booked'").run(state, nowIso(), by, photoFileId, id).changes > 0;
+  }
+
+  // ---- файлы (решение 174) ----
+  addFile(f: { ownerUid: number; key: string; name: string; mime: string; size: number }): VbFile {
+    const id = Number(this.db.prepare("INSERT INTO vb_files (owner_uid, key, name, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(f.ownerUid, f.key, f.name, f.mime, f.size, nowIso()).lastInsertRowid);
+    return this.file(id)!;
+  }
+
+  file(id: number): VbFile | null {
+    const r = this.db.prepare("SELECT id, owner_uid AS ownerUid, key, name, mime, size, created_at AS createdAt FROM vb_files WHERE id = ?").get(id) as VbFile | undefined;
+    return r ?? null;
+  }
+
+  /** Файл уже приложен к заявке или выдаче — второй раз его не приложить. */
+  fileUsed(id: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM vb_claims WHERE file_id = ? UNION ALL SELECT 1 FROM vb_orders WHERE photo_file_id = ? LIMIT 1").get(id, id);
+  }
+
+  /** Чья заявка или выдача держит файл — чтобы показать его только оргкомитету этого курса. */
+  fileMember(id: number): number | null {
+    const r = this.db.prepare("SELECT member_id AS m FROM vb_claims WHERE file_id = ? UNION ALL SELECT member_id AS m FROM vb_orders WHERE photo_file_id = ? LIMIT 1").get(id, id) as { m: number } | undefined;
+    return r?.m ?? null;
+  }
+
+  // ---- отчисление (п. 3.14) ----
+  setExpelled(memberId: number, at: string | null): boolean {
+    return this.db.prepare("UPDATE vb_members SET expelled_at = ? WHERE id = ?").run(at, memberId).changes > 0;
+  }
+
+  /** Сколько начислено за системную работу с момента sinceIso (2–5 в месяц, Приложение № 1). */
+  systemSince(memberId: number, sinceIso: string): number {
+    const r = this.db.prepare("SELECT COALESCE(SUM(rating), 0) AS s FROM vb_ops WHERE member_id = ? AND kind = 'earn' AND ref = 'level:system' AND created_at >= ?").get(memberId, sinceIso) as { s: number };
+    return r.s;
   }
 
   // ---- оргкомитет ----

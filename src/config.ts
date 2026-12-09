@@ -121,6 +121,8 @@ const schema = z.object({
     .transform((v) => ["1", "true", "yes", "on", "да"].includes(v.trim().toLowerCase())),
   /** Сколько ВИШенок один человек может перевести за календарный месяц. */
   VB_TRANSFER_LIMIT: num(z.coerce.number().int().positive().catch(10)),
+  /** ВИШБанк (решение 174): папка для файлов подтверждения к заявкам и фото выдачи (до 10 МБ на файл). */
+  VB_FILES_DIR: z.string().default("./data/vishbank-files"),
   /**
    * Глобальный поиск студентов ("сыск"): TRUE включает раздел целиком, FALSE
    * прячет его полностью — ни кнопок, ни команд, ни колбэков.

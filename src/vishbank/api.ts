@@ -20,7 +20,7 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
   const id = typeof body.id === "number" || (typeof body.id === "string" && /^\d+$/.test(body.id)) ? Number(body.id) : NaN;
   try {
     const json = ((): Record<string, unknown> => {
-      const needsId = ["link", "order", "cancelOrder", "approve", "reject", "confirmLink", "staffCancel", "staffOps"];
+      const needsId = ["link", "order", "cancelOrder", "approve", "reject", "confirmLink", "staffCancel", "staffOps", "fileUrl"];
       if (needsId.includes(String(body.op)) && !(Number.isInteger(id) && id > 0)) throw new VbError("Не понял, о чём речь: обнови экран.");
       switch (String(body.op ?? "state")) {
         case "state":
@@ -52,7 +52,19 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
         case "confirmLink":
           return bank.confirmLink(v, id, body.yes !== false);
         case "issue":
-          return bank.issue(v, body.code, body.id);
+          return bank.issue(v, body.code, body.id, body.photo);
+        case "fileStart":
+          return bank.fileStart(v, body);
+        case "filePart":
+          return bank.filePart(v, body);
+        case "fileDone":
+          return bank.fileDone(v, body);
+        case "cardQr":
+          return bank.cardQr(v, body.platform);
+        case "scan":
+          return bank.scan(v, body.token);
+        case "fileUrl":
+          return bank.fileUrl(v, id);
         case "issuePeek":
           return bank.issuePeek(v, body.code);
         case "staffOps":
