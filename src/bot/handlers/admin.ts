@@ -1,5 +1,5 @@
 import { describePortalError } from "../../portal/http.js";
-import { Composer, InlineKeyboard } from "grammy";
+import { Composer, GrammyError, InlineKeyboard } from "grammy";
 import type { BotContext } from "../context.js";
 import { clearPending, setPending, takePending } from "../context.js";
 import { esc, plural } from "../../schedule/format.js";
@@ -17,6 +17,7 @@ import { sleep } from "../../time.js";
 import { isUnreachable } from "../errors.js";
 import { CHANGES_HELD_KEY, CHANGES_RELEASE_KEY } from "../../notify/dispatcher.js";
 import { sendBcPoll } from "./bcPoll.js";
+import { mskDayRange, parseSentDay, sentReportLines } from "./sentReport.js";
 
 export const adminHandlers = new Composer<BotContext>();
 
@@ -553,6 +554,17 @@ adminOnly.command("slides", async (ctx) => {
 });
 
 adminOnly.command("stats", replyStats);
+// Кому бот сам что-то прислал за день: /sent, /sent вчера, /sent 08.12 (решение 181).
+adminOnly.command("sent", async (ctx) => {
+  const day = parseSentDay(ctx.match ?? "");
+  if (!day) return void (await ctx.reply("Не понял день. Можно так: /sent, /sent вчера, /sent 08.12"));
+  const { from, to } = mskDayRange(day);
+  const groups = ctx.deps.service.groups();
+  const title = (key: string): string => groups.find((g) => g.key === key)?.title ?? key;
+  for (const chunk of chunkLines(sentReportLines(ctx.deps.repo.sentLog(from, to), day, title), 3500)) {
+    await ctx.reply(chunk, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+  }
+});
 adminOnly.command("health", (ctx) => ctx.reply(healthText(ctx), { parse_mode: "HTML" }));
 adminOnly.command("poll", async (ctx) => {
   await ctx.reply("Опрашиваю портал…");
@@ -683,9 +695,11 @@ adminOnly.callbackQuery(/^bc:(all|cancel|course|go(?::\d+)?|topic:\w+|c\d)$/, as
       // Тихо — сообщение приходит как обычно, но без звука и вибрации (в МАКС мост ставит notify: false).
       if (poll) await sendBcPoll(ctx.api, repo, poll, u.id, silent);
       else await ctx.api.copyMessage(u.id, pending.chatId, pending.messageId, silent ? { disable_notification: true } : undefined);
+      repo.logNotification(u.id, poll ? "broadcast-poll" : "broadcast", true);
       ok++;
     } catch (err) {
       failed++;
+      repo.logNotification(u.id, poll ? "broadcast-poll" : "broadcast", false, (err instanceof GrammyError ? err.description : String(err)).slice(0, 200));
       if (isUnreachable(err)) ctx.deps.repo.updateUser(u.id, { blocked: true });
       logger.warn({ err, userId: u.id }, "broadcast delivery failed");
     }

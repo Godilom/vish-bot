@@ -41,5 +41,7 @@ describe("новости: сбой классификации не теряет 
     expect(second.fresh).toBe(0);
     expect(second.sent).toBe(1);
     expect(sent.join("\n")).toContain("Гранты");
+    // Решение 181: новость пишется в журнал отправок, её видно в /sent.
+    expect(repo.sentLog("2000-01-01", "9999-01-01").map((r) => [r.id, r.kind, r.ok])).toEqual([[7, "news", 1]]);
   });
 });

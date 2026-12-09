@@ -47,6 +47,18 @@ function isoAgo(ms: number): string {
 }
 
 /** Групповой чат, куда добавлен бот, и можно ли ему там болтать. */
+/** Строка отчёта /sent: сколько сообщений одного вида ушло одному получателю. */
+export interface SentLogRow {
+  /** id человека или (отрицательный) id группового чата. */
+  id: number;
+  kind: string;
+  ok: number;
+  failed: number;
+  username: string | null;
+  firstName: string | null;
+  groupKey: string | null;
+  chatTitle: string | null;
+}
 export interface ChatGroup {
   chatId: number;
   title: string | null;
@@ -1218,7 +1230,7 @@ export class Repo {
     this.db.prepare("DELETE FROM reminders_sent WHERE sent_at < ?").run(cutoff);
   }
 
-  /** Журнал отправок никто не читает — это только отладка: держим месяц. */
+  /** Журнал отправок: его читает /sent (решение 181), держим месяц. */
   pruneNotificationsLog(olderThanDays = 30): void {
     const cutoff = new Date(Date.now() - olderThanDays * 86_400_000).toISOString();
     this.db.prepare("DELETE FROM notifications_log WHERE sent_at < ?").run(cutoff);
@@ -1226,6 +1238,26 @@ export class Repo {
 
   logNotification(userId: number, kind: string, ok: boolean, error?: string): void {
     this.db.prepare("INSERT INTO notifications_log (user_id, kind, ok, error, sent_at) VALUES (?, ?, ?, ?, ?)").run(userId, kind, ok ? 1 : 0, error ?? null, nowIso());
+  }
+
+  /**
+   * Журнал отправок за промежуток [from, to) (ISO, UTC): строка на получателя и вид.
+   * Получатель с отрицательным id — групповой чат (слайды в чаты), его название — из chat_groups.
+   */
+  sentLog(fromIso: string, toIso: string): SentLogRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT n.user_id AS id, n.kind AS kind, SUM(n.ok) AS ok, SUM(1 - n.ok) AS failed,
+                u.username AS username, u.first_name AS first_name, u.group_key AS group_key, c.title AS chat_title
+           FROM notifications_log n
+           LEFT JOIN users u ON u.id = n.user_id
+           LEFT JOIN chat_groups c ON c.chat_id = n.user_id
+          WHERE n.sent_at >= ? AND n.sent_at < ?
+          GROUP BY n.user_id, n.kind
+          ORDER BY n.user_id, n.kind`,
+      )
+      .all(fromIso, toIso) as Array<{ id: number; kind: string; ok: number; failed: number; username: string | null; first_name: string | null; group_key: string | null; chat_title: string | null }>;
+    return rows.map((r) => ({ id: r.id, kind: r.kind, ok: r.ok, failed: r.failed, username: r.username, firstName: r.first_name, groupKey: r.group_key, chatTitle: r.chat_title }));
   }
 
   // ---------- AI usage ----------

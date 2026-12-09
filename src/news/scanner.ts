@@ -6,7 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { Api, RawApi } from "grammy";
-import { InlineKeyboard } from "grammy";
+import { GrammyError, InlineKeyboard } from "grammy";
 import type { NewsItem, NewsSource, Repo, User } from "../db/repo.js";
 import { fetchSource } from "./fetchers.js";
 import { TOPIC_LABELS, TOPICS, type Topic } from "../bot/keyboards.js";
@@ -196,14 +196,17 @@ export class NewsScanner {
       if (item.photoUrl && text.length <= 1000) {
         try {
           await this.api.sendPhoto(u.id, item.photoUrl, { caption: text, parse_mode: "HTML", reply_markup: kb });
+          this.repo.logNotification(u.id, "news", true);
           return true;
         } catch (err) {
           logger.debug({ err: String(err) }, "photo delivery failed, sending text");
         }
       }
       await this.api.sendMessage(u.id, text, { parse_mode: "HTML", reply_markup: kb, link_preview_options: { is_disabled: !item.url } });
+      this.repo.logNotification(u.id, "news", true);
       return true;
     } catch (err) {
+      this.repo.logNotification(u.id, "news", false, (err instanceof GrammyError ? err.description : String(err)).slice(0, 200));
       if (isUnreachable(err)) this.repo.updateUser(u.id, { blocked: true });
       else logger.warn({ err: String(err), userId: u.id }, "news delivery failed");
       return false;

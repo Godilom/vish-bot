@@ -262,6 +262,7 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
     ...common,
     { command: "admin", description: "Админка" },
     { command: "broadcast", description: "Рассылка" },
+    { command: "sent", description: "Кому бот прислал уведомления за день (/sent вчера)" },
     { command: "menu_refresh", description: "Обновить нижнее меню у всех" },
     { command: "announcements", description: "Доска объявлений" },
     { command: "sources", description: "Источники новостей" },
