@@ -141,7 +141,14 @@ describe("ВИШБанк: страница (DOM)", () => {
       const title = [...p.doc.querySelectorAll("input")].find((i) => (i.getAttribute("placeholder") ?? "").startsWith("Городская"))! as unknown as HTMLInputElement;
       title.value = "Городская олимпиада";
       title.dispatchEvent(new p.w.Event("input") as unknown as Event);
+      // 8 направлений одним рядом; у дел в ВИШ уровней нет — только вилка.
+      p.button("Хелперство").click();
+      await p.until(() => p.text().includes("+1–2 · Хелперство"), "вилка хелперства");
+      expect(p.text()).not.toContain("Награда, уровень");
+      expect(p.text()).not.toContain("Или дело в ВИШ");
+      for (const t of ["Учебная", "Научная", "Общественная", "Спортивная", "Творческая", "Креатив", "Внеучеба"]) expect(p.button(t)).toBeTruthy();
       p.button("Учебная").click();
+      await p.until(() => p.text().includes("Награда, уровень"), "уровни для учебной");
       p.button("+3 Городской").click();
       await p.until(() => p.text().includes("Отправить старосте · +3"), "уровень выбран");
       // Без файла не уходит, а предлагает выбрать.

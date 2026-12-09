@@ -234,7 +234,7 @@ describe("ВИШБанк: Положение 2026", () => {
     // системную работу и командное подать нельзя — начисляет оргкомитет
     expect(() => bank.claim({ uid: 500 }, { ...base, level: "system", proof: "https://t.me/vish_chuvsu/1" })).toThrow(/за что баллы/);
     // «Мероприятие ВИШ» — только для начислений оргкомитета
-    expect(() => bank.claim({ uid: 500 }, { ...base, category: "vish", level: "creative", proof: "https://t.me/vish_chuvsu/1" })).toThrow(/направление/);
+    expect(() => bank.claim({ uid: 500 }, { ...base, category: "vish", level: "city", proof: "https://t.me/vish_chuvsu/1" })).toThrow(/направление/);
     const c = bank.claim({ uid: 500 }, { ...base, level: "creative", proof: "https://t.me/vish_chuvsu/1" }) as { id: number; points: number; max: number };
     expect(c).toMatchObject({ points: 1, max: 2 });
     const sc = (bank.staffState({ uid: 600 }) as { claims: Array<{ proof: string; max: number }> }).claims[0]!;
@@ -242,6 +242,9 @@ describe("ВИШБанк: Положение 2026", () => {
     expect(() => bank.approveClaim({ uid: 600 }, c.id, 3)).toThrow(/от 1 до 2/);
     expect(bank.approveClaim({ uid: 600 }, c.id, 2)).toMatchObject({ points: 2 });
     expect(store.totals(m.id, 2026)).toEqual({ balance: 2, rating: 2 });
+    // Дела в ВИШ — сами себе направление (решение 178): хелперство и внеучеба идут в общественную.
+    const hc = bank.claim({ uid: 500 }, { ...base, title: "Помощь на дне открытых дверей", category: "", level: "helper", proof: "https://t.me/vish_chuvsu/2" }) as { id: number };
+    expect(store.allClaims().find((x) => x.id === hc.id)!.category).toBe("social");
   });
 
   it("члены оргкомитета в премии не участвуют (п. 1.5.1)", () => {
