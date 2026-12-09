@@ -34,7 +34,7 @@ import { recSlotsHandlers } from "./handlers/recSlots.js";
 import { easterHandlers } from "./easter.js";
 import { santaHandlers, stopSantaInput } from "./santa.js";
 import { isMaxChat, platformOf } from "../max/store.js";
-import { techtimeGate, techtimeHandlers } from "./techtime.js";
+import { whitelistGate, whitelistHandlers, whitelistOutbox } from "./whitelist.js";
 
 /** Колбэки панелей, которые считаются по кнопкам, а не одной строкой на панель. */
 const PANEL_PREFIXES = new Set(["hub", "more"]);
@@ -61,6 +61,8 @@ export function createBot(deps: Deps): Bot<BotContext> {
 
   // Меню человека — с первым его сообщением, если поменялось (menuRefresh.ts).
   bot.api.config.use(menuRefresher(deps.repo));
+  // Белый список: тем, кого в нём нет, ничего не уходит. Последним, то есть снаружи всех.
+  bot.api.config.use(whitelistOutbox(deps.repo, deps.config));
 
   // Attach deps and the user record to every update.
   bot.use(async (ctx, next) => {
@@ -90,8 +92,8 @@ export function createBot(deps: Deps): Bot<BotContext> {
   // Рассылки и ответы поддержки копируют сообщения Telegram — людям из МАКС мост пересоздаёт их по снимку.
   if (deps.max) bot.use(deps.max.snapshotMiddleware());
 
-  // Техработы (/techtime): в личке Telegram и МАКС — только админы и список техработ.
-  bot.use(techtimeGate);
+  // Белый список (/whitelist): в личке Telegram и МАКС — только админы и люди из списка.
+  bot.use(whitelistGate);
 
   // News sources (channels / chats) are handled before the private-chat guard.
   bot.use(newsHandlers);
@@ -161,7 +163,7 @@ export function createBot(deps: Deps): Bot<BotContext> {
 
   bot.use(bcPollHandlers);
   bot.use(adminHandlers);
-  bot.use(techtimeHandlers);
+  bot.use(whitelistHandlers);
   // Календари групп без привязки к человеку: /calfeeds (только админ).
   bot.use(calFeedHandlers);
   bot.use(chatAdminHandlers);
@@ -269,7 +271,7 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
     { command: "news_scan", description: "Сканировать новости сейчас" },
     { command: "poll", description: "Опросить портал сейчас" },
     { command: "health", description: "Состояние бота" },
-    { command: "techtime", description: "Техработы: бот только для админов и списка" },
+    { command: "whitelist", description: "Белый список: кому бот отвечает" },
     { command: "vb", description: "ВИШБанк: счета, оргкомитет, мерч" },
     { command: "ailimit", description: "Лимиты вопросов к ИИ" },
     { command: "unblock", description: "Министерство Жалоб: снять блок (/unblock 9)" },

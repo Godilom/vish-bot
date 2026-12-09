@@ -18,6 +18,7 @@ import { isUnreachable } from "../errors.js";
 import { CHANGES_HELD_KEY, CHANGES_RELEASE_KEY } from "../../notify/dispatcher.js";
 import { sendBcPoll } from "./bcPoll.js";
 import { mskDayRange, parseSentDay, sentReportLines } from "./sentReport.js";
+import { wlOn } from "../whitelist.js";
 
 export const adminHandlers = new Composer<BotContext>();
 
@@ -561,7 +562,10 @@ adminOnly.command("sent", async (ctx) => {
   const { from, to } = mskDayRange(day);
   const groups = ctx.deps.service.groups();
   const title = (key: string): string => groups.find((g) => g.key === key)?.title ?? key;
-  for (const chunk of chunkLines(sentReportLines(ctx.deps.repo.sentLog(from, to), day, title), 3500)) {
+  const lines = sentReportLines(ctx.deps.repo.sentLog(from, to), day, title);
+  // Белый список глушит исходящие, отвечая Telegram-у «отправлено» (решение 180): журнал этого не видит.
+  if (wlOn(ctx.deps.repo)) lines.push("", "<i>🔒 Сейчас включён белый список: тем, кого в нём нет, бот ничего не отправляет, хотя в журнале это записано как отправленное.</i>");
+  for (const chunk of chunkLines(lines, 3500)) {
     await ctx.reply(chunk, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
   }
 });

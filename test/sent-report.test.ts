@@ -11,6 +11,7 @@ import { adminHandlers } from "../src/bot/handlers/admin.js";
 import { mskDayRange, parseSentDay, sentReportLines } from "../src/bot/handlers/sentReport.js";
 import type { BotContext, Deps, PendingState } from "../src/bot/context.js";
 import type { LocalDate } from "../src/time.js";
+import { setWlOn } from "../src/bot/whitelist.js";
 
 const ME: UserFromGetMe = { id: 1, is_bot: true, first_name: "vish", username: "vish_bot", can_join_groups: true, can_read_all_group_messages: false, supports_inline_queries: true, can_connect_to_business: false, has_main_web_app: false };
 const ADMIN = 900;
@@ -137,6 +138,16 @@ describe("/sent: команда и журнал рассылки", () => {
     expect(text).toContain("📬 Уведомления за");
     expect(text).toContain("<b>ВИШ-11-23 (ЭиЭА)</b> · 2 чел.");
     expect(text).toContain("• Пётр @petr ⚠️ не дошло 1");
+  });
+
+  it("при включённом белом списке отчёт предупреждает, что заглушенное записано как отправленное", async () => {
+    const deps = makeDeps();
+    deps.repo.logNotification(11, "changes", true);
+    const plain = (await run(deps, command("/sent"))).map((c) => String(c.payload.text)).join("\n");
+    expect(plain).not.toContain("белый список");
+    setWlOn(deps.repo, true);
+    const text = (await run(deps, command("/sent"))).map((c) => String(c.payload.text)).join("\n");
+    expect(text).toContain("Сейчас включён белый список");
   });
 
   it("непонятный день — подсказка", async () => {
