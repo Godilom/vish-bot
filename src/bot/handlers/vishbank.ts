@@ -19,7 +19,7 @@
 import { decodeText } from "../../text/decode.js";
 import { Composer, InlineKeyboard, InputFile } from "grammy";
 import type { BotContext } from "../context.js";
-import { httpsBase } from "../../http/publicUrl.js";
+import { vbAppUrl } from "../../http/publicUrl.js";
 import { esc } from "../../schedule/format.js";
 import { findGroup } from "../../schedule/groups.js";
 import { logger } from "../../logger.js";
@@ -40,16 +40,16 @@ export function vbIsOpen(repo: { getMeta(key: string): string | null }): boolean
 /** Кнопка ВИШБанка в «🗂 Ещё» (null — не показывать): нужен HTTPS-адрес, а до открытия — админ или оргкомитет. */
 export function vbMoreButton(ctx: BotContext): { text: string; url: string } | null {
   const bank = ctx.deps.vishbank;
-  const base = httpsBase(ctx.deps);
-  if (!bank || !base || !bank.canUse(ctx.user.id)) return null;
+  const url = vbAppUrl(ctx.deps);
+  if (!bank || !url || !bank.canUse(ctx.user.id)) return null;
   const balance = bank.balanceOf(ctx.user.id);
-  return { text: balance === null ? VB_BTN : `${VB_BTN} · ${balance} ${vishenok(balance)}`, url: `${base}/vb` };
+  return { text: balance === null ? VB_BTN : `${VB_BTN} · ${balance} ${vishenok(balance)}`, url };
 }
 
 /** Клавиатура «Открыть ВИШБанк» под уведомлением; без HTTPS-адреса — без кнопки. */
-export function vbOpenKeyboard(deps: Parameters<typeof httpsBase>[0]): InlineKeyboard | undefined {
-  const base = httpsBase(deps);
-  return base ? new InlineKeyboard().webApp(VB_OPEN_BTN, `${base}/vb`) : undefined;
+export function vbOpenKeyboard(deps: Parameters<typeof vbAppUrl>[0]): InlineKeyboard | undefined {
+  const url = vbAppUrl(deps);
+  return url ? new InlineKeyboard().webApp(VB_OPEN_BTN, url) : undefined;
 }
 
 const adminOnly = vishbankHandlers.filter((ctx) => ctx.isAdmin);
@@ -69,7 +69,7 @@ adminOnly.command("vb", async (ctx) => {
   const bank = ctx.deps.vishbank;
   if (!bank) return void (await ctx.reply("ВИШБанк выключен: нет HTTP-сервера."));
   const s = bank.adminSummary();
-  const base = httpsBase(ctx.deps);
+  const url = vbAppUrl(ctx.deps);
   const lines = [
     HELP,
     "",
@@ -77,7 +77,7 @@ adminOnly.command("vb", async (ctx) => {
     `Счетов: ${s.members}, привязано: ${s.linked}, ждут подтверждения: ${s.pendingLinks}`,
     `Заявок ждут: ${s.pendingClaims} · мерч к выдаче: ${s.booked} · товаров: ${s.items}`,
     `Оргкомитет: ${s.staff.length ? s.staff.map((x) => `<code>${x.userId}</code> (${x.course ? `${x.course} курс` : "все"}${x.head ? ", глава" : ""})`).join(", ") : "никого — заявки идут админам"}`,
-    base ? `Адрес для кабинета МАКС: <code>${esc(base)}/vb</code>` : "⚠️ Нет HTTPS-адреса (PUBLIC_URL): мини-приложение не откроется.",
+    url ? `Адрес для кабинета МАКС: <code>${esc(url)}</code>${ctx.deps.config.VB_URL ? "" : " (свой адрес — VB_URL в .env)"}` : "⚠️ Нет HTTPS-адреса (PUBLIC_URL или VB_URL): мини-приложение не откроется.",
   ];
   const kb = vbOpenKeyboard(ctx.deps);
   await ctx.reply(lines.join("\n"), { parse_mode: "HTML", reply_markup: kb, link_preview_options: { is_disabled: true } });

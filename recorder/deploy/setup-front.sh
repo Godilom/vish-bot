@@ -44,6 +44,11 @@ BOT_NAME="${BOT_NAME:-slides.secretvish.ru}"
 BOT_HTTP="${BOT_HTTP:-}"
 CF_NAMES="${CF_NAMES:-rezerve-adress.frienworld.com}"
 SEL_NAMES="${SEL_NAMES:-calendar.secretvish.ru}"
+# Свои имена ВИШБанка (решение 177).
+# Выпускаются как имена из SEL_NAMES; главная такого имени сразу ведёт на /vb,
+# а не на страницу календаря. В .env бота — VB_URL=https://<имя>.
+VB_NAMES="${VB_NAMES:-vishbank.secretvish.ru}"
+for _n in $VB_NAMES; do case " $SEL_NAMES " in *" $_n "*) ;; *) SEL_NAMES="$SEL_NAMES $_n";; esac; done
 # Старые ссылки на календарь — http, местами с портом хостинга (:40070).
 LEGACY_HTTP_PORT="${LEGACY_HTTP_PORT:-40070}"
 CF_INI=/root/.secrets/cloudflare.ini
@@ -205,6 +210,9 @@ upstream vish_bot {
 }
 EOF
 for name in "${HAVE[@]}"; do
+  vb_root=""
+  # Имя ВИШБанка: главная → /vb (фрагмент #WebAppData от МАКС браузер переносит сам).
+  case " $VB_NAMES " in *" $name "*) vb_root="location = / { return 302 /vb\$is_args\$args; }";; esac
 cat <<EOF
 
 server {
@@ -216,6 +224,7 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:vish:5m;
     ssl_session_timeout 1h;
+    $vb_root
     location / { include $PROXY_INC; }
 }
 EOF
@@ -258,6 +267,7 @@ proxy_pass http://vish_bot;
 proxy_http_version 1.1;
 proxy_set_header Connection "";
 proxy_set_header Host \$host;
+proxy_set_header X-Forwarded-Host \$host;
 proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
 proxy_set_header X-Forwarded-Proto \$scheme;
 proxy_connect_timeout 15s;
@@ -280,6 +290,8 @@ proxy_ssl_session_reuse on;
 proxy_http_version 1.1;
 proxy_set_header Connection "";
 proxy_set_header Host $BOT_NAME;
+# Имя, по которому пришёл человек: по нему бот узнаёт адрес ВИШБанка (решение 177).
+proxy_set_header X-Forwarded-Host \$host;
 proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
 proxy_set_header X-Forwarded-Proto \$scheme;
 proxy_connect_timeout 15s;
