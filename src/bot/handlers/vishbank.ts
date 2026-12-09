@@ -10,9 +10,10 @@
  *   /vb                         — состояние и подсказка
  *   /vb_open on|off             — открыть студентам / закрыть (оргкомитет видит всегда)
  *   /vb_import + строки         — «ФИО;группа;рейтинг[;баланс]», или файл .csv с подписью /vb_import
- *   /vb_staff 123456789 2 [макс] [глава] — оргкомитет 2 курса (0 — все курсы; «глава» — спецформа начисления); /vb_staff_del 123456789 [макс]
+ *   /vb_staff 123456789 2 [макс] [глава] — оргкомитет 2 курса (0 — все курсы; «председатель» — спецформа начисления); /vb_staff_del 123456789 [макс]
  *   /vb_item Блокнот;4;100;notebook — товар: название;цена;остаток[;фото]; /vb_item_del 3
  *   /vb_audit                   — сверка журнала и два CSV: журнал целиком и итоги по картам (решение 168)
+ *   /vb_expel 1234 5678         — отчислен (п. 3.14): рейтинг обнулён, обмен закрыт; /vb_return 1234 5678 — снять отметку
  * В логах — только числа.
  */
 import { decodeText } from "../../text/decode.js";
@@ -58,7 +59,8 @@ const HELP = [
   "Кто есть в общей базе людей (файл «ФИО;телеграм;макс» на сервере), находит карту сам. По id (Telegram или МАКС, человек видит его по /my) карта сразу подтверждена; по нику — ждёт оргкомитет: ник можно сменить, а освободившийся занять.",
   "<code>/vb_open on</code> / <code>off</code> — открыть студентам или закрыть (оргкомитет видит всегда)",
   "<code>/vb_import</code> — <b>необязательно</b>: перенести баллы, набранные до ВИШБанка. Строки <code>ФИО;группа;рейтинг;баланс</code> или файл .csv с подписью /vb_import. Повтор безопасен",
-  "<code>/vb_staff 123456789 2</code> — кто подтверждает заявки 2 курса (id в Telegram, для МАКС допиши «макс»; 0 — все курсы; id — по /my; «глава» в конце — глава комитета со спецформой начисления), <code>/vb_staff_del 123456789</code>",
+  "<code>/vb_staff 123456789 2</code> — кто подтверждает заявки 2 курса (id в Telegram, для МАКС допиши «макс»; 0 — все курсы; id — по /my; «председатель» в конце — председатель оргкомитета со спецформой начисления), <code>/vb_staff_del 123456789</code>",
+  "<code>/vb_expel 1234 5678</code> — студент отчислен (п. 3.14): номер карты; рейтинг обнулён, обмен закрыт, брони сняты. <code>/vb_return 1234 5678</code> — снять отметку",
   "<code>/vb_audit</code> — аудит: сверка журнала и файлы CSV (журнал всех операций и итоги по картам)",
   `<code>/vb_item Блокнот;4;100;notebook</code> — товар в магазине: название;цена;сколько штук;фото (${VB_PHOTOS.join(", ")}), <code>/vb_item_del 3</code>`,
 ].join("\n");
@@ -130,7 +132,7 @@ function staffUid(ctx: BotContext, id: number, max: boolean): number | null {
   return max ? ctx.deps.repo.knownMaxUid(id) : id;
 }
 const MAX_WORD = /^(?:max|макс)$/i;
-const HEAD_WORD = /^(?:глава|head)$/i;
+const HEAD_WORD = /^(?:председатель|глава|head)$/i;
 
 adminOnly.command("vb_staff", async (ctx) => {
   const bank = ctx.deps.vishbank;
@@ -140,14 +142,14 @@ adminOnly.command("vb_staff", async (ctx) => {
   const head = words.some((w) => HEAD_WORD.test(w));
   if (!bank || !m || words.some((w) => !MAX_WORD.test(w) && !HEAD_WORD.test(w)))
     return void (await ctx.reply(
-      "<code>/vb_staff 123456789 2</code> — id в Telegram и курс (0 — все курсы).\n<code>/vb_staff 123456789 2 макс</code> — id в МАКС.\n<code>/vb_staff 123456789 0 глава</code> — глава комитета: спецформа начисления (особые категории, любое число).\nСвой id человек узнаёт командой /my там, где пишет боту.",
+      "<code>/vb_staff 123456789 2</code> — id в Telegram и курс (0 — все курсы).\n<code>/vb_staff 123456789 2 макс</code> — id в МАКС.\n<code>/vb_staff 123456789 0 председатель</code> — председатель оргкомитета: спецформа начисления (особые категории, любое число).\nСвой id человек узнаёт командой /my там, где пишет боту.",
       { parse_mode: "HTML" },
     ));
   const uid = staffUid(ctx, Number(m[1]), max);
   if (uid == null) return void (await ctx.reply("Этот человек ещё не писал боту в МАКС. Пусть напишет /start, потом повтори."));
   bank.setStaff(uid, Number(m[2]), head);
   logger.info({ course: Number(m[2]), max, head }, "вишбанк: оргкомитет");
-  await ctx.reply(`Записал в оргкомитет${head ? " главой комитета" : ""}: ${m[1]}${max ? " (МАКС)" : ""}, ${Number(m[2]) ? `${m[2]} курс` : "все курсы"}. Экран «Оргкомитет» — кнопка 🗂 вверху ВИШБанка.`);
+  await ctx.reply(`Записал в оргкомитет${head ? " председателем" : ""}: ${m[1]}${max ? " (МАКС)" : ""}, ${Number(m[2]) ? `${m[2]} курс` : "все курсы"}. Экран «Оргкомитет» — кнопка 🗂 вверху ВИШБанка.`);
 });
 
 adminOnly.command("vb_staff_del", async (ctx) => {
@@ -194,3 +196,16 @@ adminOnly.command("vb_audit", async (ctx) => {
     await ctx.reply([...list, r.problems.length > 30 ? `…и ещё ${r.problems.length - 30}` : ""].join("\n").trim(), { parse_mode: "HTML" });
   }
 });
+
+/** Отчисление (п. 3.14): по номеру карты, без имён в ответе и в логах. */
+for (const [cmd, yes] of [["vb_expel", true], ["vb_return", false]] as const) {
+  adminOnly.command(cmd, async (ctx) => {
+    const bank = ctx.deps.vishbank;
+    const card = String(ctx.match ?? "").replace(/\D/g, "");
+    if (!bank || card.length !== 8) return void (await ctx.reply(`<code>/${cmd} 1234 5678</code> — номер ВИШ-карты студента (виден в «Оргкомитет» → «Начислить» и в аудите).`, { parse_mode: "HTML" }));
+    const r = bank.setExpelled(card, yes, ctx.user.id);
+    if (!r) return void (await ctx.reply("Такой карты нет."));
+    if (!r.ok) return void (await ctx.reply(yes ? "Эта карта уже отмечена как отчисленная." : "Эта карта не отмечена как отчисленная."));
+    await ctx.reply(yes ? `Карта ${card.slice(0, 4)} ${card.slice(4)} закрыта по п. 3.14: в рейтинге её нет, обмен и переводы закрыты${r.cancelled ? `, снято броней: ${r.cancelled}` : ""}. Вернуть — /vb_return ${card}.` : `Карта ${card.slice(0, 4)} ${card.slice(4)} снова участвует: рейтинг и обмен вернулись.`);
+  });
+}

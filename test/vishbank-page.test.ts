@@ -15,6 +15,10 @@ import { VbStore } from "../src/vishbank/store.js";
 import { VishBank } from "../src/vishbank/service.js";
 import { vbApi } from "../src/vishbank/api.js";
 import { vbAsset } from "../src/vishbank/assets.js";
+import { VbFiles } from "../src/vishbank/files.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 const TG = "123456:VB_TEST_TOKEN_abcdefghij";
 const g = (n: number, intake: number, course: number): LogicalGroup => ({ key: `виш-${n}-${intake}`, title: `ВИШ-${n}-${intake}`, prefix: "ВИШ", number: n, intake, course, portalIds: [], portalNames: [] });
@@ -39,11 +43,11 @@ async function pickIvan(p: Awaited<ReturnType<typeof openPage>>): Promise<void> 
   await p.until(() => p.text().includes("Другой"), "выбран студент");
 }
 
-function bankSetup() {
+function bankSetup(files: VbFiles | null = null) {
   const db = openDatabase(":memory:");
   const repo = new Repo(db);
   const store = new VbStore(db);
-  const bank = new VishBank({ store, groups: () => GROUPS, userGroup: (u) => repo.getUser(u)?.groupKey ?? null, isAdmin: (u) => u === 1, admins: () => [1], transfers: true, transferMonthLimit: 10, now: () => NOW });
+  const bank = new VishBank({ store, groups: () => GROUPS, userGroup: (u) => repo.getUser(u)?.groupKey ?? null, isAdmin: (u) => u === 1, admins: () => [1], transfers: true, transferMonthLimit: 10, now: () => NOW, files });
   const user = (id: number, group: string) => {
     repo.touchUser(id, null, "S");
     repo.updateUser(id, { groupKey: group });
@@ -125,6 +129,78 @@ describe("ВИШБанк: страница (DOM)", () => {
     expect(p.text()).toContain("Отправить старосте");
   });
 
+  it("заявка: подтверждение файлом — выбрать, загрузить кусками, отправить", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "vbf-page-"));
+    try {
+      const { bank, user, store } = bankSetup(new VbFiles(dir, "s"));
+      user(500, "виш-12-25");
+      bank.linkNew({ uid: 500 }, "Сидоров Пётр");
+      const p = await openPage(bank, 500);
+      p.button("Подать заявку").click();
+      await p.until(() => p.text().includes("Заявка на ВИШенки"), "форма заявки");
+      const title = [...p.doc.querySelectorAll("input")].find((i) => (i.getAttribute("placeholder") ?? "").startsWith("Городская"))! as unknown as HTMLInputElement;
+      title.value = "Городская олимпиада";
+      title.dispatchEvent(new p.w.Event("input") as unknown as Event);
+      p.button("Учебная").click();
+      p.button("+3 Городской").click();
+      await p.until(() => p.text().includes("Отправить старосте · +3"), "уровень выбран");
+      // Без файла не уходит, а предлагает выбрать.
+      p.button("Отправить старосте").click();
+      await p.until(() => p.text().includes("Приложи файл"), "просьба приложить файл");
+      const bytes = new Uint8Array(600 * 1024);
+      bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+      const file = new p.w.File([bytes], "диплом.jpg", { type: "image/jpeg" });
+      const input = p.doc.querySelector('input[type="file"]')! as unknown as HTMLInputElement;
+      Object.defineProperty(input, "files", { value: [file] });
+      input.dispatchEvent(new p.w.Event("change") as unknown as Event);
+      await p.until(() => p.text().includes("загружено"), "файл загружен");
+      expect(p.calls.filePart).toBe(2);
+      p.button("Отправить старосте").click();
+      await p.until(() => (p.calls.claim ?? 0) >= 1 && !p.text().includes("Заявка на ВИШенки"), "заявка ушла");
+      const claim = store.allClaims()[0]!;
+      expect(claim.fileId).not.toBeNull();
+      expect(claim.proof).toBeNull();
+      expect(p.errors).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("выдача приза: сначала фото, потом «Выдано»", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "vbf-issue-"));
+    try {
+      const { bank, user, store, find } = bankSetup(new VbFiles(dir, "s"));
+      user(500, "виш-12-25");
+      user(600, "виш-14-25");
+      bank.importRows("Сидоров Пётр;12-25;10;10", 1, find);
+      bank.state({ uid: 500, fio: "Сидоров Пётр", fioById: true });
+      const item = store.upsertItem("Ручка", 2, 5, "pen");
+      const { order } = bank.order({ uid: 500 }, item.id) as { order: { id: number; code: string } };
+      store.setStaff(600, 0);
+      bank.linkNew({ uid: 600 }, "Членов Член");
+      const p = await openPage(bank, 600);
+      p.button("Оргкомитет").click();
+      await p.until(() => p.text().includes("Выдача"), "экран оргкомитета");
+      p.button(/^Выдача/).click();
+      await p.until(() => p.text().includes("Код получения"), "вкладка выдачи");
+      const code = [...p.doc.querySelectorAll("input")].find((i) => i.getAttribute("placeholder") === "Код из 4 цифр")! as unknown as HTMLInputElement;
+      code.value = order.code;
+      p.button("Проверить код").click();
+      const sheet = () => p.doc.getElementById("sheetIn")!.textContent ?? "";
+      await p.until(() => sheet().includes("Сфотографировать выдачу"), "просьба сфотографировать");
+      const bytes = new Uint8Array(1000);
+      bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+      const input = p.doc.querySelector('#sheetIn input[type="file"]')! as unknown as HTMLInputElement;
+      Object.defineProperty(input, "files", { value: [new p.w.File([bytes], "выдача.jpg", { type: "image/jpeg" })] });
+      input.dispatchEvent(new p.w.Event("change") as unknown as Event);
+      await p.until(() => store.order(order.id)?.state === "issued", "выдано");
+      expect(store.order(order.id)!.photoFileId).not.toBeNull();
+      expect(p.errors).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("история: «Творческая» подписана по-русски", async () => {
     const { bank, user, store } = bankSetup();
     user(500, "виш-12-25");
@@ -151,7 +227,7 @@ describe("ВИШБанк: страница (DOM)", () => {
     await p.until(() => p.text().includes("За что"), "форма начисления");
     expect(p.text()).not.toContain("Спецформа");
     await pickIvan(p);
-    p.button("Помощь +1–2").click();
+    p.button("Хелперство +1–2").click();
     await p.until(() => p.text().includes("Направление"), "вид выбран");
     p.button(/^\+2$/).click();
     await p.until(() => p.text().includes("Начислить +2"), "выбрано +2");
@@ -164,7 +240,7 @@ describe("ВИШБанк: страница (DOM)", () => {
     expect(p.calls.award).toBe(1);
     const op = store.allOps().find((o) => o.memberId === ivan.id && o.kind === "earn")!;
     expect(op.ref).toBe("level:helper");
-    expect(op.title).toContain("Помощь");
+    expect(op.title).toContain("Хелперство");
   });
 
   it("спецформа главы комитета: особая категория и любое число", async () => {
@@ -191,8 +267,8 @@ describe("ВИШБанк: страница (DOM)", () => {
     [...p.doc.querySelectorAll("button.btn")].find((b) => b.textContent === "Начислить")!.dispatchEvent(new p.w.Event("click") as unknown as Event);
     await p.until(() => (p.calls.award ?? 0) >= 1 && !p.text().includes("Другой"), "начисление прошло");
     const ivan = store.allMembers().find((m) => m.fio.startsWith("Иванов"))!;
-    const op = store.allOps().find((o) => o.memberId === ivan.id && o.kind === "earn")!;
-    expect(op).toMatchObject({ rating: 15, category: "prize", ref: "head" });
+    const op = store.allOps().find((o) => o.memberId === ivan.id && o.kind === "prize")!;
+    expect(op).toMatchObject({ kind: "prize", balance: 15, rating: 0, category: "prize", ref: "head" });
   });
 
   it("перевод: сумма не больше баланса", async () => {

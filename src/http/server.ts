@@ -398,7 +398,8 @@ export function createHttpServer(deps: HttpDeps): Server {
     const bank = deps.vishbank;
     if (!bank) return reply(404, { error: "ВИШБанк выключен" });
     try {
-      const body = JSON.parse((await readBody(req, 32 * 1024)).toString("utf8") || "{}") as Record<string, unknown>;
+      // Кусок файла (решение 174) — до 512 КиБ в base64, поэтому предел 768 КиБ, а не 32.
+      const body = JSON.parse((await readBody(req, 768 * 1024)).toString("utf8") || "{}") as Record<string, unknown>;
       const auth = { tgToken: deps.botToken, maxToken: deps.maxBotToken, maxUid: (id: number) => deps.repo.knownMaxUid(id), whoIs: deps.vbWhoIs, isAnon: (uid: number) => deps.repo.getUser(uid)?.anon ?? false };
       const a = authVb(auth, String(body.initData ?? ""), String(body.platform ?? "tg"));
       if (!a.ok) return reply(a.status, { error: a.error });
@@ -500,6 +501,14 @@ export function createHttpServer(deps: HttpDeps): Server {
       const a = vbAsset(vbImg[1]!);
       if (a) send(200, a.body, a.type, { "Cache-Control": "public, max-age=86400" });
       else send(404, "not found", "text/plain; charset=utf-8");
+      return;
+    }
+    // Файл подтверждения или фото выдачи: ссылка с подписью и сроком выдаёт только сервер (решение 174).
+    const vbFile = /^\/vb\/f\/([a-f0-9]{32}\.[a-z0-9]{3,4})$/.exec(url.pathname);
+    if (vbFile && deps.vishbank) {
+      const f = deps.vishbank.fileBody(vbFile[1]!, url.searchParams.get("e"), url.searchParams.get("s"));
+      if (f) send(200, f.body, f.mime, { "Cache-Control": "private, no-store", "Content-Disposition": "inline", "Content-Security-Policy": "sandbox; default-src 'none'", "Referrer-Policy": "no-referrer" });
+      else send(404, "ссылка устарела — открой файл из ВИШБанка ещё раз", "text/plain; charset=utf-8");
       return;
     }
     if (url.pathname === "/tma" && deps.botToken) {

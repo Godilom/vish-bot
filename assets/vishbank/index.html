@@ -296,6 +296,37 @@ section{margin-top:20px}
       .then(function (r) { return r.json().catch(function () { return { error: "Сервер ответил непонятно." }; }).then(function (j) { if (!r.ok) throw new Error(j.error || "Ошибка " + r.status); return j; }); });
   }
 
+  // ---------- файлы (решение 174) ----------
+  // Прокси хостинга режет тело больше 1 МБ: файл уходит кусками по 512 КиБ.
+  var FILE_MAX = 10 * 1024 * 1024;
+  function b64(blob) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(",")[1] || ""); }; r.onerror = function () { no(new Error("Файл не прочитался.")); }; r.readAsDataURL(blob); }); }
+  function upload(file, purpose, progress) {
+    if (!file) return Promise.reject(new Error("Выбери файл."));
+    if (file.size > FILE_MAX) return Promise.reject(new Error("Файл больше 10 МБ. Сожми фото или пришли ссылку."));
+    return api("fileStart", { name: file.name, size: file.size, purpose: purpose }).then(function (st0) {
+      var i = 0;
+      function next() {
+        if (i >= st0.parts) return api("fileDone", { upload: st0.upload, purpose: purpose }).then(function (r) { return r.file; });
+        var from = i * st0.part;
+        return b64(file.slice(from, from + st0.part)).then(function (data) { return api("filePart", { upload: st0.upload, index: i, data: data }); })
+          .then(function () { i++; if (progress) progress(Math.round(i / st0.parts * 100)); return next(); });
+      }
+      return next();
+    });
+  }
+  function kb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " МБ" : Math.max(1, Math.round(n / 1024)) + " КБ"; }
+  // Файл по ссылке на 15 минут: картинку — тут же, PDF и видео — во внешнем браузере.
+  function openFile(id) {
+    api("fileUrl", { id: id }).then(function (r) {
+      var abs = location.origin + r.url;
+      if (/^image\//.test(r.mime) && r.mime !== "image/heic") {
+        sheetIn.replaceChildren(h("img", { src: r.url, alt: r.name, style: "width:100%;border-radius:12px;display:block" }), h("button", { cls: "btn ghost", style: "margin-top:12px", onclick: function () { openLinkOut(abs); } }, "Открыть отдельно"));
+        sheetDone = function () {}; sheet.classList.add("on");
+      } else openLinkOut(abs);
+    }).catch(function (e) { toast(e.message); });
+  }
+  function openLinkOut(url) { try { if (app && app.openLink) return app.openLink(url); } catch (e) {} window.open(url, "_blank", "noopener"); }
+
   // Свои диалоги вместо confirm/prompt: в WebView мессенджеров системные окна работают не везде.
   var sheet = document.getElementById("sheet"), sheetIn = document.getElementById("sheetIn"), sheetDone = null;
   function closeSheet() { if (!sheet.classList.contains("on")) return false; sheet.classList.remove("on"); if (sheetDone) { var f = sheetDone; sheetDone = null; f(null); } return true; }
@@ -391,6 +422,7 @@ section{margin-top:20px}
         story(h("div", { cls: "in" }, h("img", { src: "/vb/img/mug.jpg", alt: "" })), "Мерч ВИШ", function () { tab = "shop"; render(); }),
         story(h("div", { cls: "in dark" }, icon("trophy")), "Номинации", function () { tab = "rating"; render(); }),
         S.staff ? story(h("div", { cls: "in plain" }, icon("team")), "Оргкомитет", function () { open("staff"); }, true) : null),
+      me.expelled ? h("div", { cls: "note", style: "background:var(--c100);color:var(--c700);padding:10px 14px;border-radius:14px;margin:12px 0 0" }, "Карта закрыта: при отчислении рейтинг обнуляется, обмен прекращается (п. 3.14). Если это ошибка, напиши старосте курса.") : null,
       me.linkState === "pending" ? h("div", { cls: "note", style: "background:var(--c100);color:var(--c700);padding:10px 14px;border-radius:14px;margin:12px 0 0" }, "Баланс уже виден. Обмен и переводы откроются, когда оргкомитет подтвердит, что это ты.") : null,
       bankCard(false),
       me.balance > 0 ? h("div", { cls: "burn" }, icon("flame"), S.burnDays > 0 ? "Сгорят 31 августа — через " + S.burnDays + " " + days(S.burnDays) : "Сгорят сегодня в полночь") : null,
@@ -511,10 +543,11 @@ section{margin-top:20px}
 
   // ---------- рейтинг ----------
   var rScope = "course";
+  var rAll = false; // весь рейтинг, а не десятка (п. 3.8: результаты в общем доступе)
   var NOM_ICON = ["nomYear", "nomVol", "nomMedia", "flask", "star", "sport", "cherry"];
   function rating() {
     var r = S.rating[rScope];
-    var next = S.me.organizer ? "Ты в оргкомитете: в рейтинге премии не участвуешь (п. 1.5.1)." : !r.place ? (r.gap > 0 ? "Первые ВИШенки — и ты в рейтинге. До " + r.nextPlace + "-го места — " + r.gap + " " + word(r.gap) : "Первые ВИШенки — и ты в рейтинге.") : r.place > 1 && r.gap > 0 ? "До " + r.nextPlace + "-го места — ещё " + r.gap + " " + word(r.gap) : r.place === 1 ? "Ты первый — держи темп!" : "";
+    var next = S.me.expelled ? "Карта закрыта: при отчислении рейтинг обнуляется (п. 3.14)." : S.me.organizer ? "Ты в оргкомитете: в рейтинге премии не участвуешь (п. 1.5.1)." : !r.place ? (r.gap > 0 ? "Первые ВИШенки — и ты в рейтинге. До " + r.nextPlace + "-го места — " + r.gap + " " + word(r.gap) : "Первые ВИШенки — и ты в рейтинге.") : r.place > 1 && r.gap > 0 ? "До " + r.nextPlace + "-го места — ещё " + r.gap + " " + word(r.gap) : r.place === 1 ? "Ты первый — держи темп!" : "";
     var pct = r.place === 1 ? 100 : S.me.rating + r.gap > 0 ? Math.round(S.me.rating / (S.me.rating + r.gap) * 100) : 0;
     return h("div", null,
       h("div", { cls: "top" }, h("h1", { text: "Рейтинг" }), h("div", { cls: "seg" }, [["course", (S.me.course ? S.me.course + " курс" : "Курс")], ["all", "Вся ВИШ"]].map(function (x) { return h("button", { cls: rScope === x[0] ? "on" : "", onclick: function () { rScope = x[0]; render(); } }, x[1]); }))),
@@ -522,9 +555,9 @@ section{margin-top:20px}
         h("div", { cls: "pr" }, h("div", null, h("div", { style: "font-size:14px", text: rScope === "course" ? "Твоё место на курсе" : "Твоё место в ВИШ" }), h("div", { cls: "n", text: r.place ? String(r.place) : "—" })), h("div", { cls: "r" }, "за учебный год", h("b", { text: String(S.me.rating) }))),
         h("div", { cls: "bar" }, h("i", { style: "width:" + pct + "%" })),
         next ? h("div", { cls: "hint", text: next }) : null),
-      h("section", { style: "margin-top:14px" }, h("div", { cls: "list" }, r.top.map(function (x) {
+      h("section", { style: "margin-top:14px" }, h("div", { cls: "list" }, (rAll ? r.top : r.top.filter(function (x, i) { return i < 10 || x.me; })).map(function (x) {
         return h("div", { cls: "rank" + (x.me ? " me" : "") }, h("span", { cls: "p" + (x.place <= 3 ? " top" : ""), text: String(x.place) }), h("span", { cls: "w", text: x.name + " · " + x.group }), h("b", { text: String(x.rating) }));
-      }))),
+      })), r.top.length > 10 ? h("button", { cls: "link", style: "margin-top:8px", onclick: function () { rAll = !rAll; render(); } }, rAll ? "Свернуть" : "Весь рейтинг · " + r.top.length) : null),
       h("section", null, h("h2", { text: "Премия «ВИШенка» · номинации" }), h("div", { cls: "noms" }, S.nominations.map(function (n, i) { return h("div", null, icon(NOM_ICON[i] || "star"), h("b", { text: n.title }), h("span", { text: n.about })); }))),
       h("p", { cls: "note", text: "Победитель — в каждой номинации, награждение 1 сентября. Рейтинг — сумма заработанных ВИШенок за год; обмен и переводы его не меняют." }),
       h("button", { cls: "rowlink", onclick: function () { open("earn"); } }, h("span", { text: "Как начисляют ВИШенки · Положение" }), icon("chevron")));
@@ -581,7 +614,7 @@ section{margin-top:20px}
   var claimDraft = null;
   function lvlPill(l) { return h("button", { cls: "pill" + (claimDraft.level === l.id ? " on" : ""), onclick: function () { claimDraft.level = l.id; render(); } }, l.label + " " + l.short); }
   function claimScreen() {
-    if (!claimDraft) claimDraft = { title: "", date: S.today, category: "", level: "", proof: "" };
+    if (!claimDraft) claimDraft = { title: "", date: S.today, category: "", level: "", proof: "", how: "file", file: null };
     var d = claimDraft;
     var lvl = S.levels.filter(function (l) { return l.id === d.level; })[0];
     // Дату стёрли — не падаем: Invalid Date.toISOString() бросает.
@@ -589,7 +622,8 @@ section{margin-top:20px}
     var err = h("div", { cls: "err" });
     var send = h("button", { cls: "btn", onclick: function () {
       send.disabled = true;
-      api("claim", d).then(function (r) { haptic("success"); claimDraft = null; toast("Заявка отправлена: +" + r.points + (r.max > r.points ? "–" + r.max : "") + " после одобрения"); stack = []; reload(); })
+      if (d.how === "file" && !d.file) { err.textContent = "Приложи файл или выбери «Ссылка или текст»."; send.disabled = false; return; }
+      api("claim", { title: d.title, date: d.date, category: d.category, level: d.level, proof: d.how === "link" ? d.proof : "", file: d.how === "file" && d.file ? d.file.id : null }).then(function (r) { haptic("success"); claimDraft = null; toast("Заявка отправлена: +" + r.points + (r.max > r.points ? "–" + r.max : "") + " после одобрения"); stack = []; reload(); })
         .catch(function (e) { haptic("error"); err.textContent = e.message; send.disabled = false; });
     } }, "Отправить старосте" + (lvl ? " · " + lvl.label : ""));
     return h("div", { cls: "screen on" }, bar("Заявка на ВИШенки"),
@@ -599,9 +633,26 @@ section{margin-top:20px}
       h("div", { cls: "field" }, h("label", { text: "Награда, уровень" }), h("div", { cls: "pills" }, S.levels.filter(function (l) { return l.kind === "award"; }).map(lvlPill))),
       h("div", { cls: "field" }, h("label", { text: "Или дело в ВИШ" }), h("div", { cls: "pills" }, S.levels.filter(function (l) { return l.kind === "activity" && l.claim; }).map(lvlPill))),
       lvl && lvl.kind === "activity" ? h("p", { cls: "note", text: lvl.title + ". Сколько из " + lvl.label + " — решит оргкомитет." }) : null,
-      h("div", { cls: "field" }, h("label", { text: "Подтверждение" }), h("input", { value: d.proof, maxlength: 300, placeholder: "Ссылка на пост, фото или диплом в облаке; кто из организаторов подтвердит", oninput: function (e) { d.proof = e.target.value; } })),
-      h("p", { cls: "note", text: "Подойдёт ссылка на публикацию, фото или видео, скриншот переписки, отметка в соцсетях или слово организатора (п. 3.5)." }),
+      h("div", { cls: "field" }, h("label", { text: "Подтверждение" }),
+        h("div", { cls: "seg" }, [["file", "Файл"], ["link", "Ссылка или текст"]].map(function (x) { return h("button", { cls: d.how === x[0] ? "on" : "", onclick: function () { d.how = x[0]; render(); } }, x[1]); })),
+        d.how === "link" ? h("input", { value: d.proof, maxlength: 300, style: "margin-top:8px", placeholder: "Ссылка на пост или диплом в облаке; кто из организаторов подтвердит", oninput: function (e) { d.proof = e.target.value; } }) : proofFile(d)),
+      h("p", { cls: "note", text: d.how === "file" ? "Фото диплома, скриншот переписки или отметки, PDF или короткое видео — до 10 МБ (п. 3.5)." : "Подойдёт ссылка на публикацию, отметка в соцсетях или слово организатора: кто подтвердит (п. 3.5)." }),
+      h("p", { cls: "note", text: "Не начисляют за работу сотрудником вуза и за мероприятия не про ВИШ (п. 3.10)." }),
       err, h("section", null, send));
+  }
+
+  // Файл к заявке: выбрать → сразу загрузить → показать имя и «Убрать».
+  function proofFile(d) {
+    if (d.file) return h("div", { cls: "li", style: "margin-top:8px" }, h("span", { cls: "tx" }, h("span", { cls: "t", text: d.file.name }), h("span", { cls: "s", text: kb(d.file.size) + " · загружено" })), h("button", { cls: "link", onclick: function () { d.file = null; render(); } }, "Убрать"));
+    var info = h("div", { cls: "s", style: "font-size:13px;color:var(--muted);margin-top:6px" });
+    var input = h("input", { type: "file", accept: "image/*,application/pdf,video/*", style: "margin-top:8px", onchange: function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      input.disabled = true; info.textContent = "Загружаю…";
+      upload(f, "claim", function (p) { info.textContent = "Загружаю… " + p + "%"; }).then(function (r) { d.file = r; render(); })
+        .catch(function (e2) { haptic("error"); input.disabled = false; input.value = ""; info.textContent = e2.message; });
+    } });
+    return h("div", null, input, info);
   }
 
   // ---------- перевод ----------
@@ -732,13 +783,15 @@ section{margin-top:20px}
         h("div", { style: "display:flex;justify-content:space-between;gap:8px" }, h("div", null, h("b", { text: c.who }), h("div", { cls: "s", style: "font-size:12.5px;color:var(--muted)", text: c.group + " · подана " + dateRu(c.at) + " · рейтинг за год " + c.rating })), h("b", { style: "color:var(--c500);font-size:19px", text: "+" + c.points + (c.max > c.points ? "–" + c.max : "") })),
         h("p", { style: "margin-top:8px", text: c.title }),
         h("div", { style: "font-size:13px;color:var(--muted)", text: dateRu(c.date) + " · " + c.category.toLowerCase() + " · " + c.level }),
-        c.proof ? (/^(https?:\/\/)?([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(c.proof) ? h("a", { href: (/^https?:/i.test(c.proof) ? "" : "https://") + c.proof, target: "_blank", rel: "noopener", style: "display:block;margin-top:6px;font-size:13px;color:var(--c500);word-break:break-all", text: c.proof }) : h("div", { style: "margin-top:6px;font-size:13px", text: "Подтверждение: " + c.proof })) : h("div", { style: "margin-top:6px;font-size:13px;color:var(--muted)", text: "Без подтверждения (подана до Положения 2026)" }),
+        c.file ? h("button", { cls: "link", style: "display:block;margin-top:6px;font-size:13px", onclick: function () { openFile(c.file.id); } }, "📎 " + c.file.name + " · " + kb(c.file.size)) : null,
+        c.proof ? (/^(https?:\/\/)?([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(c.proof) ? h("a", { href: (/^https?:/i.test(c.proof) ? "" : "https://") + c.proof, target: "_blank", rel: "noopener", style: "display:block;margin-top:6px;font-size:13px;color:var(--c500);word-break:break-all", text: c.proof }) : h("div", { style: "margin-top:6px;font-size:13px", text: "Подтверждение: " + c.proof })) : c.file ? null : h("div", { style: "margin-top:6px;font-size:13px;color:var(--muted)", text: "Без подтверждения (подана до Положения 2026)" }),
+        c.self ? h("div", { cls: "err", style: "margin-top:6px", text: "Твоя заявка: одобрит другой член оргкомитета." }) : null,
         c.organizer ? h("div", { cls: "err", style: "margin-top:6px", text: "Член оргкомитета: в премии не участвует (п. 1.5.1)" }) : null,
         h("div", { style: "display:flex;gap:8px;margin-top:12px;flex-wrap:wrap" },
           h("button", { cls: "btn ghost small", style: "flex:1", onclick: function () { ask("Отклонить заявку? Причину увидит студент.", "Отклонить", "Причина, например: нет подтверждения").then(function (why) { if (why !== null) act("reject", { id: c.id, reason: why }, "Отклонено"); }); } }, "Отклонить…"),
-          c.organizer ? null : range(c.points, c.max).map(function (p) { return h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("approve", { id: c.id, points: p }, "Начислено +" + p); } }, (c.max > c.points ? "+" : "Начислить +") + p); })),
+          c.organizer || c.self ? null : range(c.points, c.max).map(function (p) { return h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("approve", { id: c.id, points: p }, "Начислено +" + p); } }, (c.max > c.points ? "+" : "Начислить +") + p); })),
         // Студент ошибся с уровнем награды — поправить и начислить, а не отклонять.
-        c.organizer || c.max > c.points ? null : h("button", { cls: "link", style: "margin-top:8px;font-size:13px", onclick: function () {
+        c.organizer || c.self || c.max > c.points ? null : h("button", { cls: "link", style: "margin-top:8px;font-size:13px", onclick: function () {
           var opts = S.levels.filter(function (l) { return l.kind === "award" && l.id !== c.levelId; });
           sheetIn.replaceChildren(h("p", { style: "font-size:16px;font-weight:600;margin:0 4px 14px", text: "Другой уровень награды" }),
             h("div", { cls: "pills" }, opts.map(function (l) { return h("button", { cls: "pill", onclick: function () { sheet.classList.remove("on"); sheetDone = null; act("approve", { id: c.id, level: l.id }, "Начислено " + l.label + " · " + l.short); } }, l.label + " " + l.short); })));
@@ -765,12 +818,29 @@ section{margin-top:20px}
       h("section", null, h("button", { cls: "btn", onclick: function () {
         // Сначала показать, кому и что: ошибка в цифре не должна закрыть чужой заказ.
         api("issuePeek", { code: code.value }).then(function (p) {
-          return ask("Выдать «" + p.title + "»: " + p.who + ", " + p.group + "?", "Выдать").then(function (ok) { if (ok) return act("issue", { code: code.value, id: p.id }).then(function (r) { if (r) toast("Выдано: " + r.title + " — " + r.who.replace(/\.$/, "") + ". " + r.reminder); }); });
+          issueSheet(p, code.value);
         }).catch(function (e) { haptic("error"); toast(e.message); });
       } }, "Проверить код")),
       st.data.orders.length ? h("section", null, h("h2", { text: "Ждут выдачи" }), h("div", { cls: "list" }, st.data.orders.map(function (o) {
         return h("div", { cls: "li" }, h("span", { cls: "dot" }, icon("gift")), h("span", { cls: "tx" }, h("span", { cls: "t", text: o.title + " · " + o.price }), h("span", { cls: "s", text: o.who + " · " + o.group })), h("button", { cls: "link", onclick: function () { ask("Снять бронь и вернуть ВИШенки студенту?", "Снять").then(function (ok) { if (ok) act("staffCancel", { id: o.id }, "Бронь снята"); }); } }, "Снять"));
       }))) : null);
+  }
+  // Выдача — с фото или видео (раздел 4 Положения): снять прямо здесь и выдать.
+  function issueSheet(p, codeValue) {
+    var info = h("div", { cls: "s", style: "font-size:13px;color:var(--muted);margin:8px 4px 0", text: "Фото или видео до 10 МБ: студент с призом." });
+    var input = h("input", { type: "file", accept: "image/*,video/*", style: "display:none", onchange: function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      input.disabled = true; info.textContent = "Загружаю…";
+      upload(f, "issue", function (pc) { info.textContent = "Загружаю… " + pc + "%"; }).then(function (file) {
+        sheet.classList.remove("on"); sheetDone = null;
+        return act("issue", { code: codeValue, id: p.id, photo: file.id }).then(function (r) { if (r) toast("Выдано: " + r.title + " — " + r.who.replace(/\.$/, "") + ". " + r.reminder); });
+      }).catch(function (e2) { haptic("error"); input.disabled = false; input.value = ""; info.textContent = e2.message; });
+    } });
+    sheetIn.replaceChildren(h("p", { style: "font-size:16px;font-weight:600;margin:0 4px 10px", text: "Выдать «" + p.title + "»: " + p.who + ", " + p.group }),
+      h("label", { cls: "btn", style: "display:block;text-align:center" }, "Сфотографировать выдачу", input), info,
+      h("button", { cls: "btn ghost", style: "margin-top:12px", onclick: function () { closeSheet(); } }, "Отмена"));
+    sheetDone = function () {}; sheet.classList.add("on");
   }
   function staffAward(err) {
     var list = h("div", { cls: "list", style: "margin-top:10px" });
@@ -792,7 +862,7 @@ section{margin-top:20px}
     var who = h("div", { cls: "field" }, h("label", { text: "Кому" }), st.member ? h("div", { cls: "list" }, h("div", { cls: "li" }, h("span", { cls: "tx" }, h("span", { cls: "t", text: st.member.who }), h("span", { cls: "s", text: st.member.group })), h("button", { cls: "link", onclick: function () { st.member = null; render(); } }, "Другой")))
       : [h("input", { value: st.q, placeholder: "Фамилия", oninput: function (e) { st.q = e.target.value; clearTimeout(tmr); tmr = setTimeout(function () { if (st.q.trim().length < 2) { st.found = []; draw(); return; } api("staffFind", { q: st.q }).then(function (r) { st.found = r.found; draw(); }).catch(function (e2) { err.textContent = e2.message; }); }, 300); } }), list]);
     function done(r) { if (r) { st.member = null; st.title = ""; st.ops = null; st.amount = null; } }
-    // Спецформа главы комитета: особые категории и любое число (решение 170).
+    // Спецформа председателя оргкомитета: особые категории и любое число (решение 170).
     if (st.mode === "head") {
       var cats = d.categories.filter(function (c) { return c.special; }).concat(normal);
       if (!cats.some(function (c) { return c.id === st.headCat; })) st.headCat = cats[0].id;
@@ -800,7 +870,7 @@ section{margin-top:20px}
         h("div", { cls: "field" }, h("label", { text: "Категория" }), pills(cats, st.headCat, function (id) { st.headCat = id; })),
         h("div", { cls: "field" }, h("label", { text: "Сколько Вишенок · до " + d.headMax }), h("input", { type: "number", inputmode: "numeric", min: 1, max: d.headMax, value: st.amount || "", placeholder: "Например, 10", oninput: function (e) { st.amount = parseInt(e.target.value, 10) || null; } })),
         h("div", { cls: "field" }, h("label", { text: "За что" }), h("input", { value: st.title, maxlength: 120, placeholder: "Победитель розыгрыша в канале ВИШ", oninput: function (e) { st.title = e.target.value; } })),
-        h("p", { cls: "note", text: "Только у главы комитета: без вилки Приложения № 1. В аудите строка помечена как спецначисление." }),
+        h("p", { cls: "note", text: st.headCat === "prize" ? "Розыгрыш — приз, а не заработанное: ВИШенки идут только на обмен, рейтинг не меняется (п. 3.3)." : "Только у председателя оргкомитета: без вилки Приложения № 1. В аудите строка помечена как спецначисление." }),
         h("section", null, h("button", { cls: "btn", onclick: function () {
           if (!st.member) return toast("Выбери студента");
           if (!st.amount || st.amount < 1) return toast("Сколько Вишенок?");
@@ -820,7 +890,7 @@ section{margin-top:20px}
         h("button", { cls: "pill" + (pen ? " on" : ""), onclick: function () { st.kind = "penalty"; st.amount = null; render(); } }, "Штраф"))),
       lvl ? h("div", { cls: "field" }, h("label", { text: lvl.title }), lvl.max > lvl.points ? h("div", { cls: "pills" }, range(lvl.points, lvl.max).map(function (p) { return h("button", { cls: "pill" + (st.amount === p ? " on" : ""), onclick: function () { st.amount = p; render(); } }, "+" + p); })) : null) : null,
       lvl ? h("div", { cls: "field" }, h("label", { text: "Направление" }), pills(normal, st.category, function (id) { st.category = id; })) : null,
-      pen ? h("div", { cls: "field" }, h("label", { text: "Сколько снять (до половины баллов за месяц, раз в семестр, п. 3.12)" }), h("input", { type: "number", inputmode: "numeric", min: 1, max: 50, value: st.amount || "", placeholder: "Например, 2", oninput: function (e) { st.amount = parseInt(e.target.value, 10) || null; } })) : null,
+      pen ? h("div", { cls: "field" }, h("label", { text: "Сколько снять (до половины баллов за месяц, раз в семестр, п. 3.12)" }), h("input", { type: "number", inputmode: "numeric", min: 1, value: st.amount || "", placeholder: "Например, 2", oninput: function (e) { st.amount = parseInt(e.target.value, 10) || null; } })) : null,
       lvl || pen ? h("div", { cls: "field" }, h("label", { text: pen ? "Причина штрафа" : "Подробнее · необязательно" }), h("input", { value: st.title, maxlength: 120, placeholder: pen ? "Нарушение правил распорядка" : "Волонтёр на дне открытых дверей", oninput: function (e) { st.title = e.target.value; } })) : null,
       h("section", null, h("button", { cls: "btn", onclick: function () {
         if (!st.member) return toast("Выбери студента");

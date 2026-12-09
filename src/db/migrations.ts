@@ -774,4 +774,18 @@ export const MIGRATIONS: string[] = [
   // 170: ВИШБанк — глава комитета премии: спецформа начисления (особые категории,
   // любое число Вишенок). Остальной оргкомитет начисляет по видам деятельности.
   `ALTER TABLE vb_staff ADD COLUMN head INTEGER NOT NULL DEFAULT 0;`,
+  // 174: ВИШБанк — файлы: подтверждение к заявке (п. 3.5) и фото выдачи приза (раздел 4),
+  // отчисление (п. 3.14): рейтинг не показывается, обмен закрыт, журнал не трогается.
+  `CREATE TABLE vb_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_uid INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  ALTER TABLE vb_claims ADD COLUMN file_id INTEGER;
+  ALTER TABLE vb_orders ADD COLUMN photo_file_id INTEGER;
+  ALTER TABLE vb_members ADD COLUMN expelled_at TEXT;`,
 ];

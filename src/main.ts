@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { run } from "@grammyjs/runner";
 import { InputFile } from "grammy";
 import { loadConfig, loadDotEnv } from "./config.js";
@@ -36,6 +37,7 @@ import { MaxBridge } from "./max/bridge.js";
 import { isMaxChat } from "./max/store.js";
 import { VishBank } from "./vishbank/service.js";
 import { VbStore } from "./vishbank/store.js";
+import { VbFiles } from "./vishbank/files.js";
 import { vbIsOpen, vbOpenKeyboard } from "./bot/handlers/vishbank.js";
 import { menuFor } from "./bot/keyboards.js";
 import { CalendarPush } from "./calendar/push.js";
@@ -155,6 +157,8 @@ async function main(): Promise<void> {
     isOpen: () => vbIsOpen(repo),
     transfers: config.VB_TRANSFERS,
     transferMonthLimit: config.VB_TRANSFER_LIMIT,
+    // Подпись ссылок на файлы — от токена бота: новый секрет хранить не нужно.
+    files: new VbFiles(config.VB_FILES_DIR, createHmac("sha256", config.BOT_TOKEN).update("vb-files").digest("hex")),
     // Группа по ФИО — из списка студентов, даже если поиск студентов (POISK) выключен.
     groupOfFio: (fio) => {
       const hits = vbStudents().search(fio, 5).filter((h) => !h.fuzzy && normName(h.student.name) === normName(fio));
