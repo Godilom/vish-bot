@@ -69,12 +69,17 @@ export function sharedStrings(zip) {
 export function sheetPaths(zip) {
   const wb = zip.get("xl/workbook.xml")?.().toString("utf8") ?? "";
   const rels = zip.get("xl/_rels/workbook.xml.rels")?.().toString("utf8") ?? "";
-  const byId = new Map([...rels.matchAll(/<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g)].map((m) => [m[1], m[2]]));
+  // Порядок атрибутов у программ разный: Excel пишет Id первым, openpyxl — Target.
+  const attr = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1] ?? null;
+  const byId = new Map([...rels.matchAll(/<Relationship\b[^>]*>/g)].map((m) => [attr(m[0], "Id"), attr(m[0], "Target")]));
   const out = [];
-  for (const m of wb.matchAll(/<sheet[^>]*name="([^"]*)"[^>]*r:id="([^"]+)"/g)) {
+  for (const m of wb.matchAll(/<sheet\b[^>]*>/g)) {
+    const name = attr(m[0], "name");
+    const rid = attr(m[0], "r:id");
+    if (name == null || rid == null) continue;
     // Target бывает относительным («worksheets/sheet1.xml») и абсолютным («/xl/worksheets/sheet1.xml»).
-    const target = (byId.get(m[2]) ?? "").replace(/^\/+/, "");
-    out.push({ name: unescapeXml(m[1]), path: target.startsWith("xl/") ? target : `xl/${target}` });
+    const target = (byId.get(rid) ?? "").replace(/^\/+/, "");
+    out.push({ name: unescapeXml(name), path: target.startsWith("xl/") ? target : `xl/${target}` });
   }
   return out;
 }
