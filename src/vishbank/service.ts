@@ -35,6 +35,8 @@ import {
 import type { Claim, Item, Member, Op, Order, VbStore } from "./store.js";
 import { auditLedger, ledgerCsv, totalsCsv, type AuditResult } from "./audit.js";
 import { VbFileError, type VbFileKind, type VbFiles } from "./files.js";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import QRCode from "qrcode";
 
 export class VbError extends Error {}
 
@@ -63,6 +65,10 @@ export interface VbDeps {
   sendFiles?: (userId: number, files: Array<{ name: string; body: string }>, caption: string) => void;
   /** Файлы подтверждения и фото выдачи (решение 174); без них — только ссылка текстом. */
   files?: VbFiles | null;
+  /** Секрет подписи QR карты (решение 175): QR с чужим номером без подписи не откроется. */
+  qrSecret?: string;
+  /** Ники ботов для ссылок «открыть ВИШБанк» из QR: t.me/бот?startapp=… и max.ru/бот?startapp=… */
+  appLinks?: () => { tg: string | null; max: string | null; web: string | null };
   now?: () => number;
 }
 
@@ -904,6 +910,51 @@ export class VishBank {
   /** Отдать файл по подписанной ссылке (GET /vb/f/…). */
   fileBody(key: string, e: string | null, s: string | null): { body: Buffer; mime: string } | null {
     return this.d.files?.read(key, e, s, this.now()) ?? null;
+  }
+
+  // ---------- QR карты (решение 175) ----------
+
+  private qrSig(cardNo: string): string {
+    return createHmac("sha256", this.d.qrSecret ?? "vb-qr").update(`card:${cardNo}`).digest("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 12);
+  }
+
+  /** Параметр ссылки из QR: «c» + номер карты + подпись (только буквы и цифры — годится для startapp). */
+  qrToken(cardNo: string): string {
+    return `c${cardNo}${this.qrSig(cardNo)}`;
+  }
+
+  /** QR своей карты: ссылка открывает ВИШБанк в том же мессенджере; SVG рисуем на сервере. */
+  cardQr(v: Viewer, platformRaw: unknown): Json {
+    const m = this.mine(v, false);
+    const token = this.qrToken(m.cardNo);
+    const l = this.d.appLinks?.() ?? { tg: null, max: null, web: null };
+    const link = platformRaw === "max" && l.max ? `${l.max}?startapp=${token}` : l.tg ? `${l.tg}?startapp=${token}` : l.web ? `${l.web}?start=${token}` : token;
+    const qr = QRCode.create(link, { errorCorrectionLevel: "M" });
+    const n = qr.modules.size;
+    let d = "";
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.modules.get(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#1F1A1C" d="${d}"/></svg>`;
+    return { svg, link, token };
+  }
+
+  /**
+   * Кто-то отсканировал QR карты. Подпись не сошлась — «QR не ВИШБанка».
+   * Оргкомитет курса этого студента — сразу в «Начислить» с ним; остальные видят,
+   * чья карта (проверка, что QR рабочий), перевод — только если переводы включены.
+   */
+  scan(v: Viewer, tokenRaw: unknown): Json {
+    const m0 = /^c(\d{8})([A-Za-z0-9]{12})$/.exec(String(tokenRaw ?? "").trim());
+    const want = m0 ? Buffer.from(this.qrSig(m0[1]!)) : null;
+    if (!m0 || !want || want.length !== m0[2]!.length || !timingSafeEqual(want, Buffer.from(m0[2]!))) throw new VbError("Это не QR ВИШ-карты или он испорчен.");
+    const m = this.d.store.memberByCard(m0[1]!);
+    if (!m) throw new VbError("Такой карты нет.");
+    const card = { id: m.id, name: initials(m.fio), group: this.groupTitle(m.groupKey), cardNo: m.cardNo, active: m.linkState === "confirmed" && !this.expelled(m) };
+    if (m.userId === v.uid) return { mode: "self", card };
+    const scope = this.staffScope(v.uid);
+    if (scope !== null && this.inScope(scope, m)) return { mode: "staff", card, member: { id: m.id, who: m.fio + (this.expelled(m) ? " (отчислен)" : ""), group: this.groupTitle(m.groupKey) } };
+    const me = this.d.store.memberByUser(v.uid);
+    const canTransfer = this.d.transfers && !!me && me.linkState === "confirmed" && !this.expelled(me) && !this.organizer(me) && card.active && !this.organizer(m);
+    return { mode: "view", card, canTransfer };
   }
 
   // ---------- отчисление (п. 3.14) ----------

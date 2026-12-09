@@ -61,6 +61,11 @@ export class MaxBridge {
   readonly messages = new MaxMessageStore();
   readonly snapshots = new TgSnapshotStore();
   private info: MaxBotInfo | null = null;
+
+  /** Ник бота в МАКС (после запуска моста) — для ссылок max.ru/бот?startapp=… */
+  get username(): string | null {
+    return this.info?.username ?? null;
+  }
   private tgUsername: string | null = null;
   private readonly abort = new AbortController();
   private readonly chains = new Map<number, Promise<void>>();

@@ -995,3 +995,32 @@ describe("ВИШБанк: файлы и сверка с Положением (р
     expect(bank.importRows("Иванов Иван Иванович;12-25;3;9", 1, find)).toMatchObject({ added: 0, bad: [1] });
   });
 });
+
+describe("ВИШБанк: QR карты (решение 175)", () => {
+  it("QR — ссылка на мини-приложение с подписанным номером; чужая подпись не проходит", () => {
+    const { bank, user, store } = setup({ qrSecret: "k1", appLinks: () => ({ tg: "https://t.me/vishbot", max: "https://max.ru/vishbot", web: null }) });
+    user(500, "виш-12-25");
+    user(501, "виш-12-25");
+    bank.importRows("Сидоров Пётр;12-25;5;5\nИванов Иван Иванович;11-24;0;0", 1, find);
+    bank.state({ uid: 500, fio: "Сидоров Пётр", fioById: true });
+    bank.linkNew({ uid: 501 }, "Петров Иван");
+    const me = store.memberByUser(500)!;
+    const q = bank.cardQr({ uid: 500 }, "tg") as { svg: string; link: string; token: string };
+    expect(q.link).toBe(`https://t.me/vishbot?startapp=${q.token}`);
+    expect(q.token).toMatch(new RegExp(`^c${me.cardNo}[A-Za-z0-9]{12}$`));
+    expect(q.svg).toMatch(/^<svg[^>]*viewBox/);
+    expect((bank.cardQr({ uid: 500 }, "max") as { link: string }).link).toBe(`https://max.ru/vishbot?startapp=${q.token}`);
+    // Подделка: тот же номер, другая подпись; подпись другим секретом.
+    expect(() => bank.scan({ uid: 501 }, `c${me.cardNo}AAAAAAAAAAAA`)).toThrow(/не QR ВИШ-карты/);
+    const other = setup({ qrSecret: "k2" }).bank.qrToken(me.cardNo);
+    expect(() => bank.scan({ uid: 501 }, other)).toThrow(/не QR ВИШ-карты/);
+    // Студент: только посмотреть, переводы выключены.
+    expect(bank.scan({ uid: 501 }, q.token)).toMatchObject({ mode: "view", canTransfer: false, card: { name: "Сидоров П.", active: true } });
+    expect(bank.scan({ uid: 500 }, q.token)).toMatchObject({ mode: "self" });
+    // Оргкомитет 2 курса — сразу в начисление; 3 курса — как все.
+    store.setStaff(600, 2);
+    store.setStaff(601, 3);
+    expect(bank.scan({ uid: 600 }, q.token)).toMatchObject({ mode: "staff", member: { id: me.id, who: "Сидоров Пётр" } });
+    expect(bank.scan({ uid: 601 }, q.token)).toMatchObject({ mode: "view" });
+  });
+});

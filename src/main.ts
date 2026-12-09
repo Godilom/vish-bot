@@ -38,6 +38,7 @@ import { isMaxChat } from "./max/store.js";
 import { VishBank } from "./vishbank/service.js";
 import { VbStore } from "./vishbank/store.js";
 import { VbFiles } from "./vishbank/files.js";
+import { httpsBase } from "./http/publicUrl.js";
 import { vbIsOpen, vbOpenKeyboard } from "./bot/handlers/vishbank.js";
 import { menuFor } from "./bot/keyboards.js";
 import { CalendarPush } from "./calendar/push.js";
@@ -158,6 +159,11 @@ async function main(): Promise<void> {
     transfers: config.VB_TRANSFERS,
     transferMonthLimit: config.VB_TRANSFER_LIMIT,
     // Подпись ссылок на файлы — от токена бота: новый секрет хранить не нужно.
+    qrSecret: createHmac("sha256", config.BOT_TOKEN).update("vb-qr").digest("hex"),
+    appLinks: () => {
+      const web = vbDeps ? httpsBase(vbDeps) : null;
+      return { tg: vbDeps?.botUsername ? `https://t.me/${vbDeps.botUsername}` : null, max: max?.username ? `https://max.ru/${max.username}` : null, web: web ? `${web}/vb` : null };
+    },
     files: new VbFiles(config.VB_FILES_DIR, createHmac("sha256", config.BOT_TOKEN).update("vb-files").digest("hex")),
     // Группа по ФИО — из списка студентов, даже если поиск студентов (POISK) выключен.
     groupOfFio: (fio) => {

@@ -43,11 +43,11 @@ async function pickIvan(p: Awaited<ReturnType<typeof openPage>>): Promise<void> 
   await p.until(() => p.text().includes("Другой"), "выбран студент");
 }
 
-function bankSetup(files: VbFiles | null = null) {
+function bankSetup(files: VbFiles | null = null, transfers = true) {
   const db = openDatabase(":memory:");
   const repo = new Repo(db);
   const store = new VbStore(db);
-  const bank = new VishBank({ store, groups: () => GROUPS, userGroup: (u) => repo.getUser(u)?.groupKey ?? null, isAdmin: (u) => u === 1, admins: () => [1], transfers: true, transferMonthLimit: 10, now: () => NOW, files });
+  const bank = new VishBank({ store, groups: () => GROUPS, userGroup: (u) => repo.getUser(u)?.groupKey ?? null, isAdmin: (u) => u === 1, admins: () => [1], transfers, transferMonthLimit: 10, now: () => NOW, files });
   const user = (id: number, group: string) => {
     repo.touchUser(id, null, "S");
     repo.updateUser(id, { groupKey: group });
@@ -61,8 +61,8 @@ afterEach(async () => {
 });
 
 /** Открыть страницу как человек uid; calls — сколько раз страница звала API по каждому op. */
-async function openPage(bank: VishBank, uid: number) {
-  const w = new Window({ url: "https://bot.example/vb", settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true, disableErrorCapturing: false } });
+async function openPage(bank: VishBank, uid: number, start = "") {
+  const w = new Window({ url: "https://bot.example/vb" + (start ? `?start=${start}` : ""), settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true, disableErrorCapturing: false } });
   windows.push(w);
   const calls: Record<string, number> = {};
   const errors: string[] = [];
@@ -199,6 +199,36 @@ describe("ВИШБанк: страница (DOM)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("QR: на карте рисуется; староста по QR — сразу в «Начислить» с этим студентом; студент — только смотрит", async () => {
+    const { bank, user, store, find } = bankSetup(null, false);
+    user(500, "виш-12-25");
+    bank.importRows("Сидоров Пётр;12-25;5;5", 1, find);
+    bank.state({ uid: 500, fio: "Сидоров Пётр", fioById: true });
+    const p = await openPage(bank, 500);
+    expect(p.text()).not.toContain("Перевести");
+    p.button("Мой QR").click();
+    await p.until(() => !!p.doc.querySelector(".qr svg path"), "QR нарисован");
+    // История без вкладки «Переводы», пока переводы выключены.
+    (p.doc.querySelector("button.back") as unknown as HTMLButtonElement).click();
+    (p.doc.querySelector('#nav button[data-tab="history"]') as unknown as HTMLButtonElement).click();
+    await p.until(() => p.text().includes("История"), "история");
+    expect([...p.doc.querySelectorAll(".filters button")].map((b) => b.textContent)).toEqual(["Все", "Начисления", "Обмен"]);
+    const token = bank.qrToken(store.memberByUser(500)!.cardNo);
+    store.setStaff(600, 0);
+    user(600, "виш-14-25");
+    bank.linkNew({ uid: 600 }, "Членов Член");
+    const s = await openPage(bank, 600, token);
+    await s.until(() => s.text().includes("Сидоров Пётр") && s.text().includes("За что"), "начисление с подставленным студентом");
+    user(501, "виш-12-25");
+    bank.linkNew({ uid: 501 }, "Петров Иван");
+    const v = await openPage(bank, 501, token);
+    await v.until(() => v.text().includes("QR рабочий"), "просмотр карты");
+    expect(v.text()).toContain("Сидоров П.");
+    expect(v.text()).not.toContain("Перевести");
+    expect(p.errors).toEqual([]);
+    expect(v.errors).toEqual([]);
   });
 
   it("история: «Творческая» подписана по-русски", async () => {

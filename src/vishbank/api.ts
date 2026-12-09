@@ -59,6 +59,10 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
           return bank.filePart(v, body);
         case "fileDone":
           return bank.fileDone(v, body);
+        case "cardQr":
+          return bank.cardQr(v, body.platform);
+        case "scan":
+          return bank.scan(v, body.token);
         case "fileUrl":
           return bank.fileUrl(v, id);
         case "issuePeek":
