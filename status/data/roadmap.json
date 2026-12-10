@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-09",
+ "updated": "2026-12-10",
  "groups": [
   {
    "id": "base",
@@ -3206,6 +3206,21 @@
     "claude": "na",
     "author": "na",
     "senior": "na"
+   }
+  },
+  {
+   "id": "adr-182",
+   "adr": 182,
+   "date": "2026-12-10",
+   "group": "news",
+   "kind": "feature",
+   "title": "Выгрузка всех пользователей бота",
+   "text": "Команда /users присылает админу таблицу CSV со всеми, кто писал боту в Telegram и МАКС: id, ник, имя, группа, есть ли в белом списке, заблокировал ли бота и когда был последний раз.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
    }
   }
  ]

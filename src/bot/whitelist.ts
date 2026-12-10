@@ -52,7 +52,7 @@ function saveList(repo: Repo, ids: number[]): void {
 }
 
 /** Админ ли этот uid (у людей из МАКС — по id в МАКС, MAX_ADMIN_IDS). */
-function adminUid(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "MAX_ADMIN_IDS">, uid: number): boolean {
+export function adminUid(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "MAX_ADMIN_IDS">, uid: number): boolean {
   return isMaxChat(uid) ? (config.MAX_ADMIN_IDS?.includes(repo.maxIdOf(uid) ?? -1) ?? false) : config.ADMIN_IDS.includes(uid);
 }
 
