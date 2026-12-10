@@ -272,6 +272,7 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
     { command: "poll", description: "Опросить портал сейчас" },
     { command: "health", description: "Состояние бота" },
     { command: "whitelist", description: "Белый список: кому бот отвечает" },
+    { command: "users", description: "Все, кто писал боту, файлом CSV" },
     { command: "vb", description: "ВИШБанк: счета, оргкомитет, мерч" },
     { command: "ailimit", description: "Лимиты вопросов к ИИ" },
     { command: "unblock", description: "Министерство Жалоб: снять блок (/unblock 9)" },

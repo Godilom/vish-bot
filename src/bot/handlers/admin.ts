@@ -1,5 +1,5 @@
 import { describePortalError } from "../../portal/http.js";
-import { Composer, GrammyError, InlineKeyboard } from "grammy";
+import { Composer, GrammyError, InlineKeyboard, InputFile } from "grammy";
 import type { BotContext } from "../context.js";
 import { clearPending, setPending, takePending } from "../context.js";
 import { esc, plural } from "../../schedule/format.js";
@@ -18,7 +18,8 @@ import { isUnreachable } from "../errors.js";
 import { CHANGES_HELD_KEY, CHANGES_RELEASE_KEY } from "../../notify/dispatcher.js";
 import { sendBcPoll } from "./bcPoll.js";
 import { mskDayRange, parseSentDay, sentReportLines } from "./sentReport.js";
-import { wlOn } from "../whitelist.js";
+import { adminUid, wlList, wlOn } from "../whitelist.js";
+import { usersCaption, usersCsv } from "./usersExport.js";
 
 export const adminHandlers = new Composer<BotContext>();
 
@@ -568,6 +569,23 @@ adminOnly.command("sent", async (ctx) => {
   for (const chunk of chunkLines(lines, 3500)) {
     await ctx.reply(chunk, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
   }
+});
+// Все, кто писал боту, файлом CSV: площадка, id, ник, имя, группа, белый список (решение 182).
+adminOnly.command("users", async (ctx) => {
+  const { repo, config, service } = ctx.deps;
+  const users = repo.listUsers();
+  const groups = service.groups();
+  const whitelist = wlList(repo);
+  const csv = usersCsv({
+    users,
+    maxIdOf: (uid) => repo.maxIdOf(uid),
+    groupTitle: (key) => groups.find((g) => g.key === key)?.title ?? key,
+    isAdmin: (uid) => adminUid(repo, config, uid),
+    whitelist,
+  });
+  const name = `users-${todayMsk()}.csv`;
+  await ctx.replyWithDocument(new InputFile(Buffer.from(csv, "utf8"), name), { caption: usersCaption(users, whitelist, wlOn(repo)) });
+  logger.info({ users: users.length }, "выгрузка /users");
 });
 adminOnly.command("health", (ctx) => ctx.reply(healthText(ctx), { parse_mode: "HTML" }));
 adminOnly.command("poll", async (ctx) => {
