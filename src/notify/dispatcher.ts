@@ -132,7 +132,8 @@ export class Notifier {
     const seen = new Set<string>();
     const chats = this.repo.slideSubs().filter((s) => {
       const key = `${s.chatId}|${s.threadId ?? 0}`;
-      if (!sameSubject(s.subject, deck.subject) || (s.groupKey && !keys.has(s.groupKey)) || seen.has(key)) return false;
+      // Чат, которому админ выключил рассылку (/chatsubs), молча пропускаем.
+      if (!sameSubject(s.subject, deck.subject) || (s.groupKey && !keys.has(s.groupKey)) || seen.has(key) || this.repo.slidesMuted(s.chatId)) return false;
       seen.add(key);
       return true;
     });

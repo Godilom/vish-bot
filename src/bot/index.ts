@@ -30,6 +30,7 @@ import { teacherModeHandlers } from "./teacherMode.js";
 import { subjectHandlers } from "./handlers/subjects.js";
 import { groupChatHandlers } from "./handlers/groupChat.js";
 import { chatAdminHandlers } from "./handlers/chatAdmin.js";
+import { chatSubsHandlers } from "./handlers/chatSubs.js";
 import { recSlotsHandlers } from "./handlers/recSlots.js";
 import { easterHandlers } from "./easter.js";
 import { santaHandlers, stopSantaInput } from "./santa.js";
@@ -167,6 +168,7 @@ export function createBot(deps: Deps): Bot<BotContext> {
   // Календари групп без привязки к человеку: /calfeeds (только админ).
   bot.use(calFeedHandlers);
   bot.use(chatAdminHandlers);
+  bot.use(chatSubsHandlers);
   bot.use(recSlotsHandlers);
   // Режим преподавателя: только команда /prepod, кнопок нет.
   bot.use(teacherModeHandlers);
@@ -265,6 +267,7 @@ export async function registerCommands(bot: Bot<BotContext>, deps: Deps): Promis
     { command: "admin", description: "Админка" },
     { command: "broadcast", description: "Рассылка" },
     { command: "sent", description: "Кому бот прислал уведомления за день (/sent вчера)" },
+    { command: "chatsubs", description: "Рассылки в группы: список и выключение" },
     { command: "menu_refresh", description: "Обновить нижнее меню у всех" },
     { command: "announcements", description: "Доска объявлений" },
     { command: "sources", description: "Источники новостей" },

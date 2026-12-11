@@ -1623,6 +1623,18 @@ export class Repo {
     return rows.map(rowToSlideSub);
   }
 
+  /**
+   * Рассылка слайдов в чат выключена админом бота (решение 183). Подписки при
+   * этом остаются: включил обратно — всё как было. В чат бот об этом не пишет.
+   */
+  slidesMuted(chatId: number): boolean {
+    return this.getMeta(`slides:off:${chatId}`) === "1";
+  }
+
+  setSlidesMuted(chatId: number, muted: boolean): void {
+    this.setMeta(`slides:off:${chatId}`, muted ? "1" : "");
+  }
+
   /** Снять подписки темы (все или на один предмет); threadId undefined — во всём чате. */
   removeSlideSubs(chatId: number, threadId?: number | null, subjectNorm?: string): number {
     const where = ["chat_id = ?"];

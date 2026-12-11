@@ -11,6 +11,7 @@ import { answerCell, parseQa, QaBase, splitMedia } from "../src/chat/qa.js";
 import { ChatService, type ChatClient } from "../src/chat/service.js";
 import { ABOUT_QUESTION, chatClock, groupChatHandlers, NOT_ME, resetChatCooldowns, resetGroupChatState } from "../src/bot/handlers/groupChat.js";
 import { chatAdminHandlers } from "../src/bot/handlers/chatAdmin.js";
+import { chatSubsHandlers } from "../src/bot/handlers/chatSubs.js";
 import { knownFirstName, resetSlideSubState } from "../src/bot/social.js";
 import { featureReply, matchSubjects, parseIntro, parseSlidesRequest, REFUSAL_PHRASE, sameSubject, SLEEPY_LINES, isNight } from "../src/chat/social.js";
 import { fmtDuration, meetingVerdict } from "../src/chat/meeting.js";
@@ -422,6 +423,69 @@ describe("группа: слайды в тему", () => {
     const deckId = repo.addSlideDeck({ date: today, subject: "Физика", teacher: null, title: null, groups: ["ВИШ-12-23"], slides: 1, file, bytes: 9 });
     await new Notifier(api, repo, makeService(), null).sendSlideDeck({ deckId, date: today, subject: "Физика", teacher: null, title: null, groups: ["ВИШ-12-23"], slides: 1, file });
     expect(repo.slideSubs(CHAT)).toHaveLength(0);
+  });
+});
+
+describe("админ: рассылки в группы (/chatsubs)", () => {
+  beforeEach(() => {
+    resetGroupChatState();
+    resetSlideSubState();
+    chatClock.now = () => ({ ...wallClock(), minutes: 12 * 60 });
+  });
+
+  const dm = (text: string, userId = 99): Update => ({
+    update_id: nextId,
+    message: { message_id: nextId++, date: 0, chat: { id: userId, type: "private", first_name: "A" }, from: { id: userId, is_bot: false, first_name: "A" }, text, entities: text.startsWith("/") ? [{ type: "bot_command", offset: 0, length: text.split(" ")[0]!.length }] : [] },
+  });
+
+  it("список подписок по чатам и темам; «Выключить» тихо глушит рассылку, «Включить» возвращает", async () => {
+    const { deps, repo } = setup();
+    repo.addSlideSub({ chatId: CHAT, threadId: 42, subject: "Физика", subjectNorm: "физика", groupKey: group.key, groupTitle: group.title, createdBy: 7 });
+    repo.addSlideSub({ chatId: CHAT, threadId: null, subject: "Химия", subjectNorm: "химия", groupKey: null, groupTitle: null, createdBy: 7 });
+
+    // Не админ — экрана нет.
+    expect(await send(deps, dm("/chatsubs", 7), 7, undefined, chatSubsHandlers)).toEqual([]);
+
+    const screen = await send(deps, dm("/chatsubs"), 99, undefined, chatSubsHandlers);
+    const text = String(screen[0]!.payload.text);
+    expect(text).toContain("✅ <b>Чат 12-23</b>");
+    expect(text).toContain("тема №42: «Физика» (ВИШ-12-23)");
+    expect(text).toContain("весь чат: «Химия»");
+    const kb = (screen[0]!.payload.reply_markup as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> }).inline_keyboard;
+    expect(kb[0]![0]).toEqual({ text: "🔕 Выключить: Чат 12-23", callback_data: `csa:t:${CHAT}` });
+
+    const off = await send(deps, press(`csa:t:${CHAT}`, 99), 99, undefined, chatSubsHandlers);
+    // В сам чат — ни слова: только ответ на кнопку и правка экрана в личке.
+    expect(off.map((s) => s.method).sort()).toEqual(["answerCallbackQuery", "editMessageText"]);
+    expect(String(off.find((s) => s.method === "editMessageText")!.payload.text)).toContain("🔕 <b>Чат 12-23</b> · выключено");
+    expect(repo.slidesMuted(CHAT)).toBe(true);
+    expect(repo.slideSubs(CHAT)).toHaveLength(2);
+
+    // Рассылка пропускает выключенный чат.
+    const file = tmpFile("deck.pdf");
+    writeFileSync(file, Buffer.from("%PDF-1.4\n"));
+    const docs: number[] = [];
+    const api = { sendDocument: async (chatId: number) => (docs.push(chatId), { document: { file_id: "F" } }) } as never;
+    const deckId = repo.addSlideDeck({ date: today, subject: "Химия", teacher: null, title: null, groups: ["ВИШ-12-23"], slides: 1, file, bytes: 9 });
+    expect(await new Notifier(api, repo, makeService(), null).sendSlideDeck({ deckId, date: today, subject: "Химия", teacher: null, title: null, groups: ["ВИШ-12-23"], slides: 1, file })).toBe(0);
+    expect(docs).toEqual([]);
+
+    // В самом чате: подписка не оформляется, список пуст — без слов про админа.
+    repo.replaceWebinars(addDays(today, 2), [webinar()]);
+    expect(texts(await send(deps, msg("сюда присылать слайды по физике")))[0]).toBe("Сюда слайды сейчас не присылаю.");
+    expect(texts(await send(deps, msg("какие слайды сюда приходят")))[0]).toBe("Сейчас сюда слайды не приходят.");
+
+    await send(deps, press(`csa:t:${CHAT}`, 99), 99, undefined, chatSubsHandlers);
+    expect(repo.slidesMuted(CHAT)).toBe(false);
+    const d2 = repo.addSlideDeck({ date: today, subject: "Химия", teacher: null, title: null, groups: ["ВИШ-12-23"], slides: 1, file, bytes: 9 });
+    expect(await new Notifier(api, repo, makeService(), null).sendSlideDeck({ deckId: d2, date: today, subject: "Химия", teacher: null, title: null, groups: ["ВИШ-12-23"], slides: 1, file })).toBe(1);
+    expect(docs).toEqual([CHAT]);
+  });
+
+  it("подписок нет — так и пишет", async () => {
+    const { deps } = setup();
+    const screen = await send(deps, dm("/chatsubs"), 99, undefined, chatSubsHandlers);
+    expect(String(screen[0]!.payload.text)).toContain("ни в один групповой чат сам ничего не присылает");
   });
 });
 
