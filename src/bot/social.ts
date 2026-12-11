@@ -301,7 +301,10 @@ export function handleSlidesRequest(ctx: BotContext, req: SlidesRequest, speaker
     const sub = handleSlidesRequest(ctx, { kind: "subscribe", subject: req.subject, group: req.group }, speakerGroup);
     return sub.kb ? { ...sub, text: `Таких слайдов у меня пока нет — появятся, как запишу ближайший вебинар. ${sub.text}` } : sub;
   }
+  // Админ выключил рассылку в этот чат (/chatsubs): тихо, без объяснений в чате.
+  const muted = deps.repo.slidesMuted(chatId);
   if (req.kind === "list") {
+    if (muted) return { text: "Сейчас сюда слайды не приходят." };
     if (!subs.length) return { text: `Сюда пока никакие слайды не приходят. Подписать: «@${ctx.me.username} сюда слайды по физике».` };
     return { text: `Сюда приходят слайды: ${subs.map((s) => `«${s.subject}»${s.groupTitle ? ` (${s.groupTitle})` : ""}`).join(", ")}.` };
   }
@@ -319,6 +322,7 @@ export function handleSlidesRequest(ctx: BotContext, req: SlidesRequest, speaker
     for (const subject of new Set(hit)) deps.repo.removeSlideSubs(chatId, threadId, subjectKey(subject));
     return { text: `Ок, слайды ${[...new Set(hit)].map((s) => `«${s}»`).join(", ")} сюда больше не присылаю.` };
   }
+  if (muted) return { text: "Сюда слайды сейчас не присылаю." };
   if (!req.subject) return { text: `По какому предмету? Напиши: «@${ctx.me.username} сюда слайды по физике».` };
   let group = speakerGroup;
   if (req.group) {
@@ -414,6 +418,12 @@ export async function confirmSlideSub(ctx: BotContext, id: string, choice: strin
     return;
   }
   const c = pending.candidates[Number(choice)];
+  // Пока висел вопрос, админ выключил рассылку в этот чат.
+  if (c && ctx.deps.repo.slidesMuted(pending.chatId)) {
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText("Сюда слайды сейчас не присылаю.").catch(() => undefined);
+    return;
+  }
   if (!c) {
     await ctx.answerCallbackQuery();
     return;

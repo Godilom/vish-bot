@@ -74,7 +74,7 @@ function chatScreen(ctx: BotContext): { text: string; kb: InlineKeyboard } {
     groups.length ? "<b>Чаты</b> (кнопка внизу включает/выключает):" : "Чатов пока нет: добавь бота в группу. Если добавишь сам — болталка там включится сразу.",
     ...groups.slice(0, 12).map((g) => {
       const subs = deps.repo.slideSubs(g.chatId).length;
-      return `${chatEnabled(deps, g.chatId) ? "✅" : "⛔"} ${esc(g.title ?? String(g.chatId))}${g.present ? "" : " (бота удалили)"} · сегодня ${deps.repo.chatUsage({ chatId: g.chatId }, day)}${chatAbout(deps, g.chatId) ? " · 📝 описан" : ""}${subs ? ` · 📎 слайдов: ${subs}` : ""}`;
+      return `${chatEnabled(deps, g.chatId) ? "✅" : "⛔"} ${esc(g.title ?? String(g.chatId))}${g.present ? "" : " (бота удалили)"} · сегодня ${deps.repo.chatUsage({ chatId: g.chatId }, day)}${chatAbout(deps, g.chatId) ? " · 📝 описан" : ""}${subs ? ` · 📎 слайдов: ${subs}${deps.repo.slidesMuted(g.chatId) ? " (🔕 выключено)" : ""}` : ""}`;
     }),
     "",
     "<i>Админы бота болтают без лимита. Команда: <code>/chatlimit user 30</code>, <code>chat 200</code>, <code>global 500</code>, <code>boost 200</code>, <code>reset</code>.</i>",
@@ -89,6 +89,7 @@ function chatScreen(ctx: BotContext): { text: string; kb: InlineKeyboard } {
   row("global", "всего", l.global);
   kb.text(`🚀 Сегодня +${CHAT_BONUS_STEP.user} каждому`, "chl:boost:user").text(`🚀 +${CHAT_BONUS_STEP.global} общих`, "chl:boost:global").row();
   kb.text("♻️ Как в .env", "chl:reset").text("🔄 Обновить", "chl:show");
+  kb.row().text("📎 Рассылки в группы", "csa:show");
   for (const g of groups.slice(0, 12)) {
     const on = chatEnabled(deps, g.chatId);
     // Чаты из CHAT_GROUP_IDS включены в .env — кнопкой их не выключить.
