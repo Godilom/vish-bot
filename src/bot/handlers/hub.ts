@@ -98,6 +98,8 @@ function morePanel(ctx: BotContext): { text: string; kb: InlineKeyboard } {
   // ВИШБанк (решение 164): мини-приложение; в МАКС кнопка становится open_app.
   const vb = vbMoreButton(ctx);
   if (vb) kb.row().webApp(vb.text, vb.url);
+  // Второй вход (решение 184) — в том же ряду: одна функция, два адреса.
+  if (vb?.other) kb.webApp(vb.other.text, vb.other.url);
   return { text: "🗂 <b>Ещё</b>", kb };
 }
 

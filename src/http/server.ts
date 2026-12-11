@@ -68,6 +68,8 @@ export interface HttpDeps {
   vbHost?: string;
   /** ФИО открывшего ВИШБанк из общей базы людей (KNOWN_DB), решение 165. */
   vbWhoIs?: VbAuthDeps["whoIs"];
+  /** Страница ВИШБанка открылась у uid с имени host (решение 184): запомнить рабочий вход. */
+  vbSeenHost?: (uid: number, host: string) => void;
   /** Токен бота МАКС — проверка подписи мини-приложения, открытого в МАКС. */
   maxBotToken?: string;
 }
@@ -419,6 +421,14 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (vbHits.size > 2000) for (const [k, v] of vbHits) if (!v.some((t) => now - t < 60_000)) vbHits.delete(k);
       if (hits.length > 60) return reply(429, { error: "Слишком часто, подожди минуту." });
       const r = vbApi(bank, auth, body);
+      // Первый запрос страницы дошёл — значит, этот вход у человека работает.
+      if (r.status < 400 && String(body.op ?? "state") === "state" && typeof body.host === "string" && body.host.length <= 253) {
+        try {
+          deps.vbSeenHost?.(a.uid, body.host);
+        } catch (err) {
+          logger.warn({ err: (err as Error).name }, "вишбанк: вход не записан");
+        }
+      }
       return reply(r.status, r.json);
     } catch (err) {
       logger.warn({ err: (err as Error).name }, "вишбанк: запрос не разобран");

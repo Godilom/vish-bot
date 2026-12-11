@@ -99,9 +99,20 @@ export function httpsBase(deps: { publicUrl?: PublicUrl; config: { PUBLIC_URL?: 
  * HTTPS-адрес бота. Путь /vb остаётся всегда: по нему кнопка МАКС
  * становится open_app (src/max/format.ts), и старые ссылки живы.
  */
-export function vbAppUrl(deps: { publicUrl?: PublicUrl; config: { PUBLIC_URL?: string; PUBLIC_URL_FALLBACK?: string; VB_URL?: string } }): string | undefined {
+export type VbUrlDeps = { publicUrl?: PublicUrl; config: { PUBLIC_URL?: string; PUBLIC_URL_FALLBACK?: string; VB_URL?: string; VB_URL_ALT?: string } };
+
+export function vbAppUrl(deps: VbUrlDeps): string | undefined {
   const base = deps.config.VB_URL ?? httpsBase(deps);
   return base ? `${base}/vb` : undefined;
+}
+
+/**
+ * Второй вход ВИШБанка (решение 184): VB_URL_ALT/vb. undefined — не задан
+ * или совпадает с основным (тогда второй кнопке незачем быть).
+ */
+export function vbAltUrl(deps: VbUrlDeps): string | undefined {
+  const alt = deps.config.VB_URL_ALT ? `${deps.config.VB_URL_ALT}/vb` : undefined;
+  return alt && alt !== vbAppUrl(deps) ? alt : undefined;
 }
 
 /** Имя хоста ВИШБанка из VB_URL (без порта, строчными); undefined — своего адреса нет. */

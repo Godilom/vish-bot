@@ -303,7 +303,8 @@ section{margin-top:20px}
   function toast(msg) { var t = document.getElementById("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove("on"); }, 3200); }
 
   function api(op, data) {
-    var body = Object.assign({ initData: initData, platform: PLATFORM, op: op }, data || {});
+    // host — с какого входа открылась страница (решение 184): бот запомнит рабочий.
+    var body = Object.assign({ initData: initData, platform: PLATFORM, op: op }, op === "state" ? { host: location.hostname } : {}, data || {});
     return fetch("/vb/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().catch(function () { return { error: "Сервер ответил непонятно." }; }).then(function (j) { if (!r.ok) throw new Error(j.error || "Ошибка " + r.status); return j; }); });
   }

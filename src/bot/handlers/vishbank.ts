@@ -19,7 +19,8 @@
 import { decodeText } from "../../text/decode.js";
 import { Composer, InlineKeyboard, InputFile } from "grammy";
 import type { BotContext } from "../context.js";
-import { vbAppUrl } from "../../http/publicUrl.js";
+import { vbAltUrl, vbAppUrl } from "../../http/publicUrl.js";
+import { vbLinks } from "../../vishbank/mirror.js";
 import { esc } from "../../schedule/format.js";
 import { findGroup } from "../../schedule/groups.js";
 import { logger } from "../../logger.js";
@@ -37,19 +38,24 @@ export function vbIsOpen(repo: { getMeta(key: string): string | null }): boolean
   return repo.getMeta(VB_OPEN_KEY) === "1";
 }
 
-/** Кнопка ВИШБанка в «🗂 Ещё» (null — не показывать): нужен HTTPS-адрес, а до открытия — админ или оргкомитет. */
-export function vbMoreButton(ctx: BotContext): { text: string; url: string } | null {
+/**
+ * Кнопка ВИШБанка в «🗂 Ещё» (null — не показывать): нужен HTTPS-адрес, а до открытия — админ или оргкомитет.
+ * other — второй вход (решение 184): «🌍 Вход с VPN» или «🇷🇺 Вход без VPN», если задан VB_URL_ALT.
+ */
+export function vbMoreButton(ctx: BotContext): { text: string; url: string; other?: { text: string; url: string } } | null {
   const bank = ctx.deps.vishbank;
-  const url = vbAppUrl(ctx.deps);
-  if (!bank || !url || !bank.canUse(ctx.user.id)) return null;
+  const links = vbLinks(ctx.deps, ctx.user.id);
+  if (!bank || !links || !bank.canUse(ctx.user.id)) return null;
   const balance = bank.balanceOf(ctx.user.id);
-  return { text: balance === null ? VB_BTN : `${VB_BTN} · ${balance} ${vishenok(balance)}`, url };
+  return { text: balance === null ? VB_BTN : `${VB_BTN} · ${balance} ${vishenok(balance)}`, url: links.url, other: links.other };
 }
 
-/** Клавиатура «Открыть ВИШБанк» под уведомлением; без HTTPS-адреса — без кнопки. */
-export function vbOpenKeyboard(deps: Parameters<typeof vbAppUrl>[0]): InlineKeyboard | undefined {
-  const url = vbAppUrl(deps);
-  return url ? new InlineKeyboard().webApp(VB_OPEN_BTN, url) : undefined;
+/** Клавиатура «Открыть ВИШБанк» под уведомлением (с вторым входом, если он есть); без HTTPS-адреса — без кнопки. */
+export function vbOpenKeyboard(deps: Parameters<typeof vbLinks>[0], uid?: number): InlineKeyboard | undefined {
+  const links = vbLinks(deps, uid);
+  if (!links) return undefined;
+  const kb = new InlineKeyboard().webApp(VB_OPEN_BTN, links.url);
+  return links.other ? kb.webApp(links.other.text, links.other.url) : kb;
 }
 
 const adminOnly = vishbankHandlers.filter((ctx) => ctx.isAdmin);
@@ -78,8 +84,9 @@ adminOnly.command("vb", async (ctx) => {
     `Заявок ждут: ${s.pendingClaims} · мерч к выдаче: ${s.booked} · товаров: ${s.items}`,
     `Оргкомитет: ${s.staff.length ? s.staff.map((x) => `<code>${x.userId}</code> (${x.course ? `${x.course} курс` : "все"}${x.head ? ", глава" : ""})`).join(", ") : "никого — заявки идут админам"}`,
     url ? `Адрес для кабинета МАКС: <code>${esc(url)}</code>${ctx.deps.config.VB_URL ? "" : " (свой адрес — VB_URL в .env)"}` : "⚠️ Нет HTTPS-адреса (PUBLIC_URL или VB_URL): мини-приложение не откроется.",
+    vbAltUrl(ctx.deps) ? `Вход с VPN: <code>${esc(vbAltUrl(ctx.deps)!)}</code>` : "Входа с VPN нет (VB_URL_ALT в .env): с VPN у части людей ВИШБанк не откроется.",
   ];
-  const kb = vbOpenKeyboard(ctx.deps);
+  const kb = vbOpenKeyboard(ctx.deps, ctx.user.id);
   await ctx.reply(lines.join("\n"), { parse_mode: "HTML", reply_markup: kb, link_preview_options: { is_disabled: true } });
 });
 
