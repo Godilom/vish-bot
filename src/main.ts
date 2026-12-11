@@ -40,6 +40,7 @@ import { VbStore } from "./vishbank/store.js";
 import { VbFiles } from "./vishbank/files.js";
 import { vbAppUrl, vbHostOf } from "./http/publicUrl.js";
 import { vbIsOpen, vbOpenKeyboard } from "./bot/handlers/vishbank.js";
+import { vbNoteHost } from "./vishbank/mirror.js";
 import { menuFor } from "./bot/keyboards.js";
 import { CalendarPush } from "./calendar/push.js";
 
@@ -176,7 +177,7 @@ async function main(): Promise<void> {
     notify: (uid, html) => {
       const api = vbDeps?.mainApi;
       if (!api || !vbDeps) return;
-      void api.sendMessage(uid, html, { parse_mode: "HTML", reply_markup: vbOpenKeyboard(vbDeps) }).catch((err: unknown) => logger.debug({ err: String(err).slice(0, 120) }, "вишбанк: уведомление не доставлено"));
+      void api.sendMessage(uid, html, { parse_mode: "HTML", reply_markup: vbOpenKeyboard(vbDeps, uid) }).catch((err: unknown) => logger.debug({ err: String(err).slice(0, 120) }, "вишбанк: уведомление не доставлено"));
     },
     // Кто за аккаунтом — оргкомитету при подтверждении карты (ник, имя профиля, мессенджер).
     groupChangedAt: (uid) => repo.groupChangedAt(uid),
@@ -250,6 +251,11 @@ async function main(): Promise<void> {
           calendarPush,
           vishbank,
           vbHost: vbHostOf(config.VB_URL),
+          // Через какой вход открылась страница — его кнопка станет главной у человека (решение 184).
+          vbSeenHost: (uid, host) => {
+            const m = vbNoteHost(repo, { config }, uid, host);
+            if (m) logger.debug({ uid, mirror: m }, "вишбанк: вход");
+          },
           vbWhoIs: (platform, user) => {
             const w = platform === "max" ? known.byMaxWho(user.id, user.username) : known.byTelegram(user.id, user.username);
             return w ? { fio: w.person.name, byId: w.byId } : null;
