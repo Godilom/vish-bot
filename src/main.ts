@@ -221,6 +221,7 @@ async function main(): Promise<void> {
       await sb.init();
       await registerSantaCommands(sb, config.ADMIN_IDS);
       deps.santaApi = sb.api;
+      deps.santaBotUsername = sb.botInfo.username ?? null;
       santaBot = sb;
       logger.info({ username: sb.botInfo.username }, "santa bot authorised");
     } catch (err) {

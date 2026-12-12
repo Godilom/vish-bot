@@ -4,6 +4,8 @@
  * (SANTA_BOT_TOKEN): те же обработчики src/bot/santa.ts, та же база. Связи
  * между ботами нет и не нужно: Telegram даёт человеку один id во всех ботах,
  * поэтому записался ли он здесь или в ВИШ боте — это одна строка santa_players.
+ * Итог жеребьёвки приходит только отсюда (решение 185): кто этого бота ещё не
+ * запускал, получает итог первым же ответом на /start (или любое сообщение).
  *
  * Человек из Санта-бота не становится пользователем ВИШ бота: в users его не
  * пишем (peekUser), в рассылки и статистику ВИШ бота он не попадает. Писать
@@ -13,7 +15,7 @@ import { Bot, GrammyError, HttpError } from "grammy";
 import { autoRetry } from "@grammyjs/auto-retry";
 import type { BotContext, Deps } from "./context.js";
 import { clearPending, takePending } from "./context.js";
-import { openHome, santaHandlers, stopSantaInput } from "./santa.js";
+import { deliverPendingResult, openHome, santaHandlers, stopSantaInput } from "./santa.js";
 import { logger } from "../logger.js";
 
 /** Команды Санты для админа — те же, что в ВИШ боте, кроме /santa_menu (это меню ВИШ бота). */
@@ -49,6 +51,14 @@ export function createSantaBot(deps: Deps, token: string): Bot<BotContext> {
       if (p?.kind === "santa-name" || p?.kind === "santa-wishes") clearPending(deps, ctx.user.id);
       stopSantaInput(deps, ctx.user.id);
     }
+    await next();
+  });
+
+  // Итог жеребьёвки не дошёл (бота не запускали) — присылаем первым делом.
+  // На /start итог и есть ответ: главный экран следом не нужен.
+  bot.use(async (ctx, next) => {
+    const start = !!ctx.msg?.text && /^\/start(?:@\w+)?(?:\s|$)/.test(ctx.msg.text);
+    if ((await deliverPendingResult(ctx)) && start) return;
     await next();
   });
 
