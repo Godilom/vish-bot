@@ -13,6 +13,9 @@
  * кнопка Санты в меню у всех, повтор убирает её у всех. Жеребьёвку можно
  * запускать повторно: она только раздаёт пары тем, кто без пары (записался
  * позже или чей подопечный выбыл), готовые пары не трогает (src/santa/draw.ts).
+ * Белый список ВИШ бота (решение 180) итог жеребьёвки не режет: тем, кто
+ * записался через ВИШ бота и не в списке, итог уходит по одноразовому пропуску
+ * (решение 186), остальное им по-прежнему не приходит.
  *
  * Работает и в МАКС: те же кнопки и команды через мост src/max/.
  */
@@ -31,6 +34,7 @@ import { SantaStore, type SantaInput, type SantaPlayer, type SantaVia } from "..
 import { planDraw, unpairedCount } from "../santa/draw.js";
 import { chunkBlocks } from "./handlers/calFeeds.js";
 import { logger } from "../logger.js";
+import { adminUid, sendPastWhitelist, wlList, wlOn } from "./whitelist.js";
 
 export const santaHandlers = new Composer<BotContext>();
 
@@ -449,6 +453,21 @@ export async function notifyPlayer(deps: Pick<Deps, "repo" | "santaApi" | "mainA
 
 const notify = (ctx: BotContext, userId: number, text: string): Promise<boolean> => notifyPlayer(ctx.deps, ctx.api, userId, text);
 
+/**
+ * Белый список ВИШ бота включён, а человека в нём нет: сообщение от ВИШ бота
+ * он не получит (whitelistOutbox молча его глотает).
+ */
+function walled(deps: Pick<Deps, "repo" | "config">, userId: number): boolean {
+  return wlOn(deps.repo) && !wlList(deps.repo).includes(userId) && !adminUid(deps.repo, deps.config, userId);
+}
+
+const passKey = (userId: number): string => `santa:pass:${userId}`;
+
+/** Записался через ВИШ бота, отрезан белым списком, а итог про нынешнего подопечного ещё не получал. */
+function needsPass(deps: Pick<Deps, "repo" | "config">, p: SantaPlayer): boolean {
+  return p.done && p.recipientId != null && p.via === "vish" && walled(deps, p.userId) && deps.repo.getMeta(passKey(p.userId)) !== String(p.recipientId);
+}
+
 /** «/money 500», «/money 1 000 ₽» → 500, 1000. */
 export function parseMoney(raw: string): number | null {
   const digits = raw.replace(/[\s ₽рубляеР.]/g, "");
@@ -521,7 +540,7 @@ function fmtWhen(iso: string): string {
 }
 
 /** /stata_santa: кто записался, что хочет, когда; после жеребьёвки — кто кому дарит. */
-export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPlayer[]; unpaired: number; done: number } {
+export function statsBlocks(s: SantaStore, deps?: Pick<Deps, "repo" | "config">): { blocks: string[]; players: SantaPlayer[]; unpaired: number; done: number; passes: SantaPlayer[] } {
   const players = s.players();
   const byId = new Map(players.map((p) => [p.userId, p]));
   const done = players.filter((p) => p.done);
@@ -531,11 +550,12 @@ export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPl
     assigned,
   );
   const drawn = assigned.size > 0;
+  const passes = deps ? players.filter((p) => needsPass(deps, p)) : [];
   const blocks = [
     `🎅 <b>Тайный Санта</b>: записались <b>${done.length}</b>${players.length > done.length ? `, не закончили ${players.length - done.length}` : ""}${drawn ? `; без пары ${unpaired}` : ""}.`,
   ];
   players.forEach((p, i) => {
-    const lines = [`<b>${i + 1}. ${esc(p.name)}</b>${p.via === "santa" ? " · через Санта-бота" : ""}${p.done ? "" : " — <i>не закончил регистрацию</i>"}`, `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`];
+    const lines = [`<b>${i + 1}. ${esc(p.name)}</b>${p.via === "santa" ? " · через Санта-бота" : ""}${p.done ? "" : " — <i>не закончил регистрацию</i>"}${passes.includes(p) ? " · 🔒 итог не дошёл: нет в белом списке" : ""}`, `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`];
     if (p.done && drawn) {
       const to = p.recipientId != null ? byId.get(p.recipientId) : null;
       const from = s.santaOf(p.userId);
@@ -543,20 +563,23 @@ export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPl
     }
     blocks.push(lines.join("\n"));
   });
-  return { blocks, players, unpaired: drawn ? unpaired : done.length, done: done.length };
+  if (passes.length) blocks[0] += `\n🔒 Итог не дошёл ${passes.length} чел.: записались через ВИШ бота, а их нет в белом списке. Кнопка «🎟 Пропустить итог» ниже — одно сообщение каждому, белый список остаётся.`;
+  return { blocks, players, unpaired: drawn ? unpaired : done.length, done: done.length, passes };
 }
 
-function statsKeyboard(unpaired: number, done: number, drawn: boolean): InlineKeyboard | undefined {
-  if (done < 2 || !unpaired) return undefined;
-  return new InlineKeyboard().text(drawn ? `🎲 Распределить оставшихся (${unpaired})` : `🎲 Распределить (${unpaired})`, "sa:draw");
+function statsKeyboard(unpaired: number, done: number, drawn: boolean, passes: number): InlineKeyboard | undefined {
+  const kb = new InlineKeyboard();
+  if (done >= 2 && unpaired) kb.text(drawn ? `🎲 Распределить оставшихся (${unpaired})` : `🎲 Распределить (${unpaired})`, "sa:draw").row();
+  if (passes) kb.text(`🎟 Пропустить итог (${passes})`, "sa:pass").row();
+  return kb.inline_keyboard.length ? kb : undefined;
 }
 
 async function sendStats(ctx: BotContext): Promise<void> {
   const s = store(ctx);
-  const { blocks, unpaired, done } = statsBlocks(s);
+  const { blocks, unpaired, done, passes } = statsBlocks(s, ctx.deps);
   const tail = "Убрать участника: <code>/santa_del номер</code>.";
   const parts = chunkBlocks([...blocks, tail], "\n\n");
-  const kb = statsKeyboard(unpaired, done, s.assigned().size > 0);
+  const kb = statsKeyboard(unpaired, done, s.assigned().size > 0, passes.length);
   for (let i = 0; i < parts.length; i++) {
     const last = i === parts.length - 1;
     await ctx.reply(parts[i]!, { parse_mode: "HTML", ...(last && kb ? { reply_markup: kb } : {}) });
@@ -600,6 +623,30 @@ function recipientText(s: SantaStore, to: SantaPlayer, changed: boolean): string
   ].join("\n");
 }
 
+/**
+ * Итог жеребьёвки через ВИШ бота мимо белого списка (решение 186): одно
+ * сообщение, один раз на подопечного (meta santa:pass:<id>). Больше ничего
+ * этот пропуск не открывает: ответы на сообщения, рассылки, напоминания
+ * человеку не из списка по-прежнему не идут.
+ */
+async function sendResultPastWhitelist(ctx: BotContext, giverId: number, changed = false): Promise<boolean> {
+  const s = store(ctx);
+  const me = s.player(giverId);
+  if (!me || !needsPass(ctx.deps, me)) return false;
+  const to = s.player(me.recipientId!);
+  if (!to) return false;
+  const api = ctx.deps.mainApi ?? (ctx.santaBot ? null : ctx.api);
+  if (!api) return false;
+  try {
+    await sendPastWhitelist(giverId, () => api.sendMessage(giverId, recipientText(s, to, changed), { parse_mode: "HTML", link_preview_options: { is_disabled: true } }));
+    ctx.deps.repo.setMeta(passKey(giverId), String(to.userId));
+    return true;
+  } catch (err) {
+    logger.info({ userId: giverId, err: String(err).slice(0, 200) }, "santa: result past whitelist not delivered");
+    return false;
+  }
+}
+
 admin.callbackQuery("sa:draw:go", async (ctx) => {
   const s = store(ctx);
   const players = s.players().filter((p) => p.done);
@@ -615,10 +662,42 @@ admin.callbackQuery("sa:draw:go", async (ctx) => {
   let sent = 0;
   for (const [giver, to] of plan.added) {
     const rec = byId.get(to);
-    if (rec && (await notify(ctx, giver, recipientText(s, rec, plan.reassigned.includes(giver))))) sent++;
+    const changed = plan.reassigned.includes(giver);
+    const p = s.player(giver);
+    // Через ВИШ бота, а белый список его отрезает — итог по одноразовому пропуску.
+    if (rec && p && needsPass(ctx.deps, p) ? await sendResultPastWhitelist(ctx, giver, changed) : rec && (await notify(ctx, giver, recipientText(s, rec, changed)))) sent++;
   }
   logger.info({ pairs: plan.added.size, sent }, "santa: draw");
   await ctx.reply(`🎲 Готово: новых пар ${plan.added.size}, сообщений доставлено ${sent}.${plan.reassigned.length ? ` У ${plan.reassigned.length} чел. поменялся подопечный — им ушло отдельное сообщение.` : ""}\n\nПроверить — /stata_santa`);
+});
+
+/** «🎟 Пропустить итог»: кому и что уйдёт — до отправки. */
+admin.callbackQuery("sa:pass", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  const list = store(ctx).players().filter((p) => needsPass(ctx.deps, p));
+  if (!list.length) return void (await ctx.reply("Пропускать некому: итог дошёл до всех, кого режет белый список."));
+  await ctx.reply(
+    [
+      `Пропустить итог жеребьёвки мимо белого списка ${list.length} чел.?`,
+      list.map((p) => `• ${esc(p.name)}`).join("\n"),
+      "",
+      "Каждому уйдёт одно сообщение: кому он дарит. Больше ВИШ бот им ничего не пришлёт и отвечать не станет, белый список остаётся включённым.",
+    ].join("\n"),
+    { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🎟 Пропустить", "sa:pass:go").text("Отмена", "sa:cancel") },
+  );
+});
+
+admin.callbackQuery("sa:pass:go", async (ctx) => {
+  await ctx.editMessageReplyMarkup().catch(() => undefined);
+  await ctx.answerCallbackQuery();
+  const list = store(ctx).players().filter((p) => needsPass(ctx.deps, p));
+  let ok = 0;
+  for (const p of list) {
+    if (await sendResultPastWhitelist(ctx, p.userId)) ok++;
+    await sleep(40);
+  }
+  logger.info({ tried: list.length, ok }, "santa: results past whitelist");
+  await ctx.reply(`🎟 Итог ушёл ${ok} из ${list.length}.${ok < list.length ? " Кому не ушёл — заблокировали ВИШ бота; пусть откроют Санта-бота, там итог виден по /santa." : ""} Белый список по-прежнему включён.\n\nПроверить — /stata_santa`);
 });
 
 admin.command("santa_del", async (ctx) => {

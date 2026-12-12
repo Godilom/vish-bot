@@ -11,6 +11,7 @@ import { Repo } from "../src/db/repo.js";
 import { createBot } from "../src/bot/index.js";
 import { createSantaBot } from "../src/bot/santaBot.js";
 import { SantaStore } from "../src/santa/store.js";
+import { whitelistOutbox } from "../src/bot/whitelist.js";
 import type { BotContext, Deps, PendingState } from "../src/bot/context.js";
 
 const me = (id: number, username: string): UserFromGetMe => ({ id, is_bot: true, first_name: username, username, can_join_groups: true, can_read_all_group_messages: false, supports_inline_queries: false, can_connect_to_business: false, has_main_web_app: false });
@@ -134,6 +135,57 @@ describe("отдельный Санта-бот", () => {
     s.calls.length = 0;
     await s.vish.handleUpdate(press("sa:draw:go", ADMIN));
     expect(sentBy(s, "vish", 21).join("\n")).toContain("Твой подопечный:");
+  });
+
+  it("белый список ВИШ бота: итог тем, кто записался через ВИШ бота, — по одноразовому пропуску, остальное им по-прежнему не уходит", async () => {
+    const s = setup();
+    // Настоящий шлюз исходящих — снаружи записи вызовов: что он глотает, в calls не попадёт.
+    s.vish.api.config.use(whitelistOutbox(s.repo, s.deps.config));
+    for (const id of [21, 22, 23]) s.repo.touchUser(id, null, "U");
+    await register(s.vish, 21, "Аня");
+    await register(s.vish, 22, "Боря");
+    await register(s.santa, 23, "Вера");
+    s.repo.setMeta("techtime:on", "1");
+    s.repo.setMeta("techtime:list", JSON.stringify([22]));
+    // Жеребьёвка уже прошла при включённом списке: Аня итога не получила.
+    s.store.setRecipients(new Map([[21, 22], [22, 23], [23, 21]]));
+    s.calls.length = 0;
+    await s.vish.handleUpdate(text("/stata_santa", ADMIN));
+    const stats = sentBy(s, "vish", ADMIN).pop()!;
+    expect(stats).toContain("Аня</b> · 🔒 итог не дошёл");
+    expect(stats).not.toContain("Боря</b> · 🔒");
+    expect(stats).not.toContain("Вера</b> · 🔒");
+    const kb = JSON.stringify(s.calls.filter((c) => c.bot === "vish" && c.payload.chat_id === ADMIN).pop()!.payload.reply_markup);
+    expect(kb).toContain("sa:pass");
+    // Подтверждение ничего не шлёт.
+    await s.vish.handleUpdate(press("sa:pass", ADMIN));
+    expect(sentBy(s, "vish", ADMIN).pop()).toContain("• Аня");
+    expect(sentBy(s, "vish", 21)).toHaveLength(0);
+    await s.vish.handleUpdate(press("sa:pass:go", ADMIN));
+    expect(sentBy(s, "vish", 21)).toHaveLength(1);
+    expect(sentBy(s, "vish", 21)[0]).toContain("Твой подопечный: <b>Боря</b>");
+    expect(sentBy(s, "vish", ADMIN).pop()).toContain("Итог ушёл 1 из 1");
+    // Второй раз — уже нечего: пропуск разовый.
+    await s.vish.handleUpdate(press("sa:pass:go", ADMIN));
+    expect(sentBy(s, "vish", 21)).toHaveLength(1);
+    // Остальное Ане от ВИШ бота по-прежнему не уходит, и на сообщения он ей не отвечает.
+    await s.deps.mainApi!.sendMessage(21, "рассылка");
+    await s.vish.handleUpdate(text("/santa", 21));
+    expect(sentBy(s, "vish", 21)).toHaveLength(1);
+  });
+
+  it("белый список ВИШ бота: новая жеребьёвка сама шлёт итог по пропуску тем, кого он режет", async () => {
+    const s = setup();
+    s.vish.api.config.use(whitelistOutbox(s.repo, s.deps.config));
+    for (const id of [21, 22]) s.repo.touchUser(id, null, "U");
+    await register(s.vish, 21, "Аня");
+    await register(s.vish, 22, "Боря");
+    s.repo.setMeta("techtime:on", "1");
+    s.calls.length = 0;
+    await s.vish.handleUpdate(press("sa:draw:go", ADMIN));
+    expect(sentBy(s, "vish", 21).join("\n")).toContain("Твой подопечный: <b>Боря</b>");
+    expect(sentBy(s, "vish", 22).join("\n")).toContain("Твой подопечный: <b>Аня</b>");
+    expect(sentBy(s, "vish", ADMIN).pop()).toContain("сообщений доставлено 2");
   });
 
   it("/santa_menu (меню ВИШ бота) в Санта-боте не работает; /money — работает и видна в обоих", async () => {

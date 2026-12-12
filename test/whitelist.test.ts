@@ -11,7 +11,7 @@ import { loadConfig } from "../src/config.js";
 import { createBot } from "../src/bot/index.js";
 import { MaxBridge } from "../src/max/bridge.js";
 import { menuFor } from "../src/bot/keyboards.js";
-import { whitelistOutbox, wlList as techList, wlOn as techOn } from "../src/bot/whitelist.js";
+import { sendPastWhitelist, whitelistOutbox, wlList as techList, wlOn as techOn } from "../src/bot/whitelist.js";
 import type { Deps, PendingState } from "../src/bot/context.js";
 import type { MaxUpdate } from "../src/max/api.js";
 
@@ -177,6 +177,21 @@ describe("белый список: исходящие", () => {
 
   it("выключен — уходит всем", async () => {
     const { sent, call } = outbox();
+    await call("sendMessage", 7);
+    expect(sent).toEqual([["sendMessage", 7]]);
+  });
+
+  it("одноразовый пропуск (решение 186): ровно одно sendMessage этому человеку, только пока идёт отправка", async () => {
+    const { repo, sent, call } = outbox();
+    repo.setMeta("techtime:on", "1");
+    await sendPastWhitelist(7, async () => {
+      await call("sendPhoto", 7);
+      await call("sendMessage", 9);
+      await call("sendMessage", 7);
+      await call("sendMessage", 7);
+    });
+    expect(sent).toEqual([["sendMessage", 7]]);
+    // Пропуск закончился вместе с отправкой.
     await call("sendMessage", 7);
     expect(sent).toEqual([["sendMessage", 7]]);
   });

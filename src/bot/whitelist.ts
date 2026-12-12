@@ -62,6 +62,23 @@ export function adminUid(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "MAX_ADM
  */
 const answering = new Map<number, number>();
 
+/**
+ * Одноразовый пропуск (решение 186): ровно одно sendMessage этому чату мимо
+ * списка, пока выполняется send. Первое же такое сообщение пропуск съедает;
+ * всё остальное человеку по-прежнему не уходит. Нужен Тайному Санте: итог
+ * жеребьёвки тем, кто записался через ВИШ бота и не в списке.
+ */
+const oneShot = new Set<number>();
+
+export async function sendPastWhitelist<T>(chatId: number, send: () => Promise<T>): Promise<T> {
+  oneShot.add(chatId);
+  try {
+    return await send();
+  } finally {
+    oneShot.delete(chatId);
+  }
+}
+
 /** Пропустить ли этот апдейт при включённом списке. */
 function allowed(ctx: BotContext): "yes" | "open" | "no" {
   if (ctx.isAdmin) return "yes";
@@ -115,6 +132,7 @@ export function whitelistOutbox(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "
     const chatId = (payload as { chat_id?: unknown } | undefined)?.chat_id;
     if (typeof chatId !== "number" || chatId <= 0 || !DELIVERY.test(method) || answering.has(chatId) || !wlOn(repo)) return prev(method, payload, signal);
     if (adminUid(repo, config, chatId) || wlList(repo).includes(chatId)) return prev(method, payload, signal);
+    if (method === "sendMessage" && oneShot.delete(chatId)) return prev(method, payload, signal);
     logger.debug({ method }, "белый список: не отправлено");
     const result = ARRAY_RESULT.has(method) ? [] : method.startsWith("send") || method === "forwardMessage" ? { message_id: 0, date: Math.floor(Date.now() / 1000), chat: { id: chatId, type: "private" } } : method === "copyMessage" ? { message_id: 0 } : true;
     return { ok: true, result } as never;
