@@ -220,6 +220,31 @@ describe("отдельный Санта-бот", () => {
     expect(sentBy(s, "vish", 21)).toHaveLength(0);
   });
 
+  it("белый список ВИШ бота включён: итог через Санта-бота и на /start проходит; напоминание через ВИШ бота — только тем, кто в списке", async () => {
+    const s = setup();
+    for (const id of [21, 22, 23]) s.repo.touchUser(id, null, "U");
+    await register(s.vish, 21, "Аня");
+    await register(s.vish, 22, "Боря");
+    await register(s.vish, 23, "Вера");
+    s.repo.setMeta("techtime:on", "1");
+    s.repo.setMeta("techtime:list", JSON.stringify([23]));
+    s.blocked.santa.push(22, 23);
+    s.calls.length = 0;
+    await s.vish.handleUpdate(press("sa:draw:go", ADMIN));
+    // Ани нет в списке, а итог через Санта-бота ей всё равно пришёл.
+    expect(sentBy(s, "santa", 21).join("\n")).toContain("Твой подопечный:");
+    await s.vish.handleUpdate(press("sa:nudge", ADMIN));
+    expect(sentBy(s, "vish", ADMIN).pop()).toContain("Написать через ВИШ бота 1 чел.");
+    await s.vish.handleUpdate(press("sa:nudge:go", ADMIN));
+    expect(sentBy(s, "vish", 23)).toHaveLength(1);
+    expect(sentBy(s, "vish", 22)).toHaveLength(0);
+    expect(sentBy(s, "vish", ADMIN).pop()).toContain("Ещё 1 чел. нет в белом списке");
+    // Боря открыл Санта-бота: белый список ВИШ бота этому не мешает.
+    s.blocked.santa.length = 0;
+    await s.santa.handleUpdate(text("/start", 22));
+    expect(sentBy(s, "santa", 22).join("\n")).toContain("Твой подопечный:");
+  });
+
   it("новый подопечный после итога — итог снова «не дошёл», приходит с пометкой «новый подопечный»; человеку из МАКС пишет ВИШ бот", async () => {
     const s = setup();
     await register(s.santa, 21, "Аня");

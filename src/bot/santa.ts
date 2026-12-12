@@ -34,6 +34,7 @@ import { SantaStore, resultPending, type SantaInput, type SantaPlayer, type Sant
 import { planDraw, unpairedCount } from "../santa/draw.js";
 import { chunkBlocks } from "./handlers/calFeeds.js";
 import { logger } from "../logger.js";
+import { adminUid, wlList, wlOn } from "./whitelist.js";
 
 export const santaHandlers = new Composer<BotContext>();
 
@@ -713,18 +714,32 @@ admin.callbackQuery("sa:resend:go", async (ctx) => {
   await ctx.reply(`📨 Дослал через Санта-бота: ${sent} из ${list.length}.${left ? ` ⏳ Не дошёл ${left}: эти люди ещё не нажимали /start в Санта-боте (или заблокировали его). Итог придёт сам после /start.` : ""}\n\nПроверить — /stata_santa`);
 });
 
-/** «📣 Напомнить про /start»: тем, кому итог не дошёл, ВИШ бот пишет, где его ждать. Только по кнопке админа. */
-const nudgeTargets = (ctx: BotContext): SantaPlayer[] => {
+/**
+ * «📣 Напомнить про /start»: тем, кому итог не дошёл, ВИШ бот пишет, где его
+ * ждать. Только по кнопке админа. Пока включён белый список (180), ВИШ бот
+ * людям не из списка не пишет (whitelistOutbox молча глотает сообщение),
+ * поэтому их не считаем и говорим админу, сколько таких. Сам итог идёт через
+ * Санта-бота, белый список ВИШ бота его не касается.
+ */
+function nudgeTargets(ctx: BotContext): { targets: SantaPlayer[]; walled: number } {
   const s = store(ctx);
-  return s.pendingResults().filter((p) => !s.isMax(p.userId));
-};
+  const repo = ctx.deps.repo;
+  const all = s.pendingResults().filter((p) => !s.isMax(p.userId));
+  if (!wlOn(repo)) return { targets: all, walled: 0 };
+  const list = wlList(repo);
+  const targets = all.filter((p) => list.includes(p.userId) || adminUid(repo, ctx.deps.config, p.userId));
+  return { targets, walled: all.length - targets.length };
+}
+
+const walledLine = (n: number): string => (n ? ` Ещё ${n} чел. нет в белом списке ВИШ бота: им он не напишет, итог они получат после /start в Санта-боте.` : "");
 
 admin.callbackQuery("sa:nudge", async (ctx) => {
   await ctx.answerCallbackQuery();
-  const n = nudgeTargets(ctx).length;
+  const { targets, walled } = nudgeTargets(ctx);
+  const n = targets.length;
   const username = ctx.deps.santaBotUsername;
-  if (!n || !username) return void (await ctx.reply("Напоминать некому: итог через Санта-бота дошёл до всех."));
-  await ctx.reply(`Написать через ВИШ бота ${n} чел., что итог ждёт их в Санта-боте? Кому они дарят, в этом сообщении не будет. Текст:\n\n${nudgeText(username)}`, {
+  if (!n || !username) return void (await ctx.reply(`Напоминать через ВИШ бота некому.${walledLine(walled)}`));
+  await ctx.reply(`Написать через ВИШ бота ${n} чел., что итог ждёт их в Санта-боте? Кому они дарят, в этом сообщении не будет.${walledLine(walled)} Текст:\n\n${nudgeText(username)}`, {
     reply_markup: new InlineKeyboard().text("📣 Отправить", "sa:nudge:go").text("Отмена", "sa:cancel"),
   });
 });
@@ -734,8 +749,8 @@ admin.callbackQuery("sa:nudge:go", async (ctx) => {
   await ctx.answerCallbackQuery();
   const username = ctx.deps.santaBotUsername;
   const api = ctx.deps.mainApi ?? (ctx.santaBot ? null : ctx.api);
-  const list = nudgeTargets(ctx);
-  if (!username || !api || !list.length) return void (await ctx.reply("Напоминать некому."));
+  const { targets: list, walled } = nudgeTargets(ctx);
+  if (!username || !api || !list.length) return void (await ctx.reply(`Напоминать через ВИШ бота некому.${walledLine(walled)}`));
   let ok = 0;
   for (const p of list) {
     try {
@@ -747,7 +762,7 @@ admin.callbackQuery("sa:nudge:go", async (ctx) => {
     await sleep(40);
   }
   logger.info({ tried: list.length, ok }, "santa: nudge");
-  await ctx.reply(`📣 Напомнил через ВИШ бота: ${ok} из ${list.length}. Как только человек нажмёт /start в Санта-боте, итог придёт ему сам.`);
+  await ctx.reply(`📣 Напомнил через ВИШ бота: ${ok} из ${list.length}.${walledLine(walled)} Как только человек нажмёт /start в Санта-боте, итог придёт ему сам.`);
 });
 
 admin.command("santa_del", async (ctx) => {
