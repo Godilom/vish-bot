@@ -4,6 +4,7 @@
  * не раздувать Repo (см. docs/TECH_DEBT.md).
  */
 import type { Db } from "../db/index.js";
+import { MAX_UID_BASE } from "../max/store.js";
 
 export interface SantaPlayer {
   userId: number;
@@ -17,6 +18,12 @@ export interface SantaPlayer {
   registeredAt: string;
   /** Через какого бота записывался в последний раз: туда ему и пишем (решение 157). */
   via: SantaVia;
+  /**
+   * Чей итог жеребьёвки уже дошёл до человека через Санта-бота (решение 185):
+   * id подопечного из того сообщения. Не равен recipientId — итог ещё не
+   * пришёл (не запускал Санта-бота) или подопечный поменялся.
+   */
+  toldRecipientId: number | null;
 }
 
 /** Что бот ждёт от человека текстом. */
@@ -39,9 +46,13 @@ interface PlayerRow {
   recipient_id: number | null;
   registered_at: string;
   via: string;
+  told_recipient: number | null;
 }
 
-const toPlayer = (r: PlayerRow): SantaPlayer => ({ userId: r.user_id, name: r.name, wishes: r.wishes, done: !!r.done, recipientId: r.recipient_id, registeredAt: r.registered_at, via: r.via === "santa" ? "santa" : "vish" });
+const toPlayer = (r: PlayerRow): SantaPlayer => ({ userId: r.user_id, name: r.name, wishes: r.wishes, done: !!r.done, recipientId: r.recipient_id, registeredAt: r.registered_at, via: r.via === "santa" ? "santa" : "vish", toldRecipientId: r.told_recipient ?? null });
+
+/** Пара есть, а итог про неё до человека ещё не дошёл (решение 185). */
+export const resultPending = (p: SantaPlayer): boolean => p.done && p.recipientId != null && p.toldRecipientId !== p.recipientId;
 
 const META_MONEY = "santa_money";
 const META_PLACE = "santa_place";
@@ -102,6 +113,22 @@ export class SantaStore {
     this.db.transaction(() => {
       for (const [giver, to] of pairs) st.run(to, giver);
     })();
+  }
+
+  /** Итог про этого подопечного дошёл до человека (решение 185). */
+  markTold(userId: number, recipientId: number): void {
+    this.db.prepare("UPDATE santa_players SET told_recipient = ? WHERE user_id = ?").run(recipientId, userId);
+  }
+
+  /** Кому итог жеребьёвки ещё не дошёл: пара есть, а сообщение про неё — нет. */
+  pendingResults(): SantaPlayer[] {
+    return this.players().filter(resultPending);
+  }
+
+  /** Человек из МАКС (uid моста): Санта-бот в Telegram ему не напишет. */
+  isMax(userId: number): boolean {
+    if (userId > MAX_UID_BASE) return true;
+    return !!this.db.prepare("SELECT 1 FROM max_users WHERE uid = ?").get(userId);
   }
 
   // ---------- что бот ждёт от человека (решение 158) ----------

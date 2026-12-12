@@ -788,4 +788,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE vb_claims ADD COLUMN file_id INTEGER;
   ALTER TABLE vb_orders ADD COLUMN photo_file_id INTEGER;
   ALTER TABLE vb_members ADD COLUMN expelled_at TEXT;`,
+  // 185: Тайный Санта — итог жеребьёвки только через Санта-бота. told_recipient —
+  // id подопечного из итога, который дошёл до человека через Санта-бота; не
+  // совпадает с recipient_id — итог ещё ждёт (придёт после /start в Санта-боте).
+  `ALTER TABLE santa_players ADD COLUMN told_recipient INTEGER;`,
 ];

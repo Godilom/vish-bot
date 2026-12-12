@@ -13,6 +13,9 @@
  * кнопка Санты в меню у всех, повтор убирает её у всех. Жеребьёвку можно
  * запускать повторно: она только раздаёт пары тем, кто без пары (записался
  * позже или чей подопечный выбыл), готовые пары не трогает (src/santa/draw.ts).
+ * Итог жеребьёвки («кому даришь») приходит только через Санта-бота, даже тем,
+ * кто записывался в ВИШ боте (решение 185): кто Санта-бота не запускал, получит
+ * итог сразу после /start в нём; в /stata_santa видно, кому итог ещё не дошёл.
  *
  * Работает и в МАКС: те же кнопки и команды через мост src/max/.
  */
@@ -27,7 +30,7 @@ import { isUnreachable } from "./errors.js";
 import { sleep } from "../time.js";
 import { esc } from "../schedule/format.js";
 import { normalizeHandle } from "../students/known.js";
-import { SantaStore, type SantaInput, type SantaPlayer, type SantaVia } from "../santa/store.js";
+import { SantaStore, resultPending, type SantaInput, type SantaPlayer, type SantaVia } from "../santa/store.js";
 import { planDraw, unpairedCount } from "../santa/draw.js";
 import { chunkBlocks } from "./handlers/calFeeds.js";
 import { logger } from "../logger.js";
@@ -521,7 +524,7 @@ function fmtWhen(iso: string): string {
 }
 
 /** /stata_santa: кто записался, что хочет, когда; после жеребьёвки — кто кому дарит. */
-export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPlayer[]; unpaired: number; done: number } {
+export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPlayer[]; unpaired: number; done: number; pending: number } {
   const players = s.players();
   const byId = new Map(players.map((p) => [p.userId, p]));
   const done = players.filter((p) => p.done);
@@ -531,11 +534,19 @@ export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPl
     assigned,
   );
   const drawn = assigned.size > 0;
-  const blocks = [
+  const viaSanta = done.filter((p) => p.via === "santa").length;
+  const pending = players.filter(resultPending).length;
+  const summary = [
     `🎅 <b>Тайный Санта</b>: записались <b>${done.length}</b>${players.length > done.length ? `, не закончили ${players.length - done.length}` : ""}${drawn ? `; без пары ${unpaired}` : ""}.`,
+    `Через ВИШ бота ${done.length - viaSanta}, через Санта-бота ${viaSanta}.`,
   ];
+  if (drawn) summary.push(pending ? `📨 Итог в Санта-боте получили ${assigned.size - pending} из ${assigned.size}; ⏳ не дошёл ${pending}: придёт сам, как только человек нажмёт /start в Санта-боте.` : `📨 Итог в Санта-боте получили все ${assigned.size}.`);
+  const blocks = [summary.join("\n")];
   players.forEach((p, i) => {
-    const lines = [`<b>${i + 1}. ${esc(p.name)}</b>${p.via === "santa" ? " · через Санта-бота" : ""}${p.done ? "" : " — <i>не закончил регистрацию</i>"}`, `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`];
+    const lines = [
+      `<b>${i + 1}. ${esc(p.name)}</b>${p.via === "santa" ? " · через Санта-бота" : ""}${p.done ? "" : " — <i>не закончил регистрацию</i>"}${resultPending(p) ? " · ⏳ итог не дошёл" : ""}`,
+      `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`,
+    ];
     if (p.done && drawn) {
       const to = p.recipientId != null ? byId.get(p.recipientId) : null;
       const from = s.santaOf(p.userId);
@@ -543,20 +554,30 @@ export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPl
     }
     blocks.push(lines.join("\n"));
   });
-  return { blocks, players, unpaired: drawn ? unpaired : done.length, done: done.length };
+  return { blocks, players, unpaired: drawn ? unpaired : done.length, done: done.length, pending };
 }
 
-function statsKeyboard(unpaired: number, done: number, drawn: boolean): InlineKeyboard | undefined {
-  if (done < 2 || !unpaired) return undefined;
-  return new InlineKeyboard().text(drawn ? `🎲 Распределить оставшихся (${unpaired})` : `🎲 Распределить (${unpaired})`, "sa:draw");
+function statsKeyboard(ctx: BotContext, unpaired: number, done: number, drawn: boolean, pending: number): InlineKeyboard | undefined {
+  const kb = new InlineKeyboard();
+  let any = false;
+  if (done >= 2 && unpaired) {
+    kb.text(drawn ? `🎲 Распределить оставшихся (${unpaired})` : `🎲 Распределить (${unpaired})`, "sa:draw").row();
+    any = true;
+  }
+  if (pending && ctx.deps.santaApi) {
+    kb.text(`📨 Дослать итог через Санта-бота (${pending})`, "sa:resend").row();
+    if (ctx.deps.santaBotUsername) kb.text(`📣 Напомнить про /start в ВИШ боте`, "sa:nudge").row();
+    any = true;
+  }
+  return any ? kb : undefined;
 }
 
 async function sendStats(ctx: BotContext): Promise<void> {
   const s = store(ctx);
-  const { blocks, unpaired, done } = statsBlocks(s);
+  const { blocks, unpaired, done, pending } = statsBlocks(s);
   const tail = "Убрать участника: <code>/santa_del номер</code>.";
   const parts = chunkBlocks([...blocks, tail], "\n\n");
-  const kb = statsKeyboard(unpaired, done, s.assigned().size > 0);
+  const kb = statsKeyboard(ctx, unpaired, done, s.assigned().size > 0, pending);
   for (let i = 0; i < parts.length; i++) {
     const last = i === parts.length - 1;
     await ctx.reply(parts[i]!, { parse_mode: "HTML", ...(last && kb ? { reply_markup: kb } : {}) });
@@ -576,7 +597,7 @@ admin.callbackQuery("sa:draw", async (ctx) => {
   if (done.length < 2 || !n) return void (await ctx.reply("Распределять некого: все с парами или участников меньше двух."));
   const text = drawn
     ? `Распределить ${n} чел. без пары? Готовые пары не поменяются (разве что один свободный человек встанет в чужую пару — тогда тому Санте придёт новый подопечный). Каждому придёт сообщение.`
-    : `Провести жеребьёвку на ${done.length} чел.? Каждому сразу придёт его подопечный. Кто запишется позже — распределишь здесь же отдельно.`;
+    : `Провести жеребьёвку на ${done.length} чел.? Каждому в Санта-боте придёт его подопечный; кто Санта-бота ещё не запускал, получит итог, как только нажмёт там /start. Кто запишется позже — распределишь здесь же отдельно.`;
   await ctx.reply(text, { reply_markup: new InlineKeyboard().text("✅ Распределить", "sa:draw:go").text("Отмена", "sa:cancel") });
 });
 
@@ -600,6 +621,50 @@ function recipientText(s: SantaStore, to: SantaPlayer, changed: boolean): string
   ].join("\n");
 }
 
+/**
+ * Итог жеребьёвки — только через Санта-бота, даже тем, кто записывался в ВИШ
+ * боте (решение 185). Не дошёл (человек Санта-бота не запускал или заблокировал)
+ * — в ВИШ бота не дублируем: итог придёт после /start в Санта-боте
+ * (deliverPendingResult). Исключения: люди из МАКС (Санта-бот в Telegram им не
+ * напишет) и запуск без SANTA_BOT_TOKEN — им пишет ВИШ бот, как раньше.
+ * Дошло — запоминаем, про какого подопечного (told_recipient).
+ */
+export async function sendResult(deps: Pick<Deps, "repo" | "santaApi" | "mainApi">, fallback: Api, giverId: number, reassigned = false): Promise<boolean> {
+  const s = new SantaStore(deps.repo.db);
+  const me = s.player(giverId);
+  if (!me?.done || me.recipientId == null) return false;
+  const to = s.player(me.recipientId);
+  if (!to) return false;
+  const changed = reassigned || (me.toldRecipientId != null && me.toldRecipientId !== me.recipientId);
+  const text = recipientText(s, to, changed);
+  let ok = false;
+  if (!deps.santaApi || s.isMax(giverId)) ok = await notifyPlayer(deps, fallback, giverId, text);
+  else {
+    try {
+      await deps.santaApi.sendMessage(giverId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+      ok = true;
+    } catch (err) {
+      logger.info({ userId: giverId, err: String(err).slice(0, 200) }, "santa: result waits for /start in santa bot");
+    }
+  }
+  if (ok) s.markTold(giverId, to.userId);
+  return ok;
+}
+
+/**
+ * Санта-бот: человек написал (/start или что угодно), а итог жеребьёвки до него
+ * ещё не дошёл — присылаем сейчас (решение 185). true — прислали.
+ */
+export async function deliverPendingResult(ctx: BotContext): Promise<boolean> {
+  const me = store(ctx).player(ctx.user.id);
+  if (!me || !resultPending(me)) return false;
+  return sendResult(ctx.deps, ctx.api, ctx.user.id);
+}
+
+/** Напоминание через ВИШ бота: итог ждёт в Санта-боте. Кому — в тексте нет. */
+export const nudgeText = (santaUsername: string): string =>
+  `🎅 Жеребьёвка Тайного Санты прошла! Кому ты даришь подарок, я пришлю в Санта-боте: открой @${santaUsername} и нажми /start.`;
+
 admin.callbackQuery("sa:draw:go", async (ctx) => {
   const s = store(ctx);
   const players = s.players().filter((p) => p.done);
@@ -614,11 +679,75 @@ admin.callbackQuery("sa:draw:go", async (ctx) => {
   const byId = new Map(players.map((p) => [p.userId, p]));
   let sent = 0;
   for (const [giver, to] of plan.added) {
-    const rec = byId.get(to);
-    if (rec && (await notify(ctx, giver, recipientText(s, rec, plan.reassigned.includes(giver))))) sent++;
+    if (byId.has(to) && (await sendResult(ctx.deps, ctx.api, giver, plan.reassigned.includes(giver)))) sent++;
   }
-  logger.info({ pairs: plan.added.size, sent }, "santa: draw");
-  await ctx.reply(`🎲 Готово: новых пар ${plan.added.size}, сообщений доставлено ${sent}.${plan.reassigned.length ? ` У ${plan.reassigned.length} чел. поменялся подопечный — им ушло отдельное сообщение.` : ""}\n\nПроверить — /stata_santa`);
+  const waiting = plan.added.size - sent;
+  logger.info({ pairs: plan.added.size, sent, waiting }, "santa: draw");
+  const how = ctx.deps.santaApi ? "через Санта-бота" : "";
+  await ctx.reply(
+    `🎲 Готово: новых пар ${plan.added.size}, итог ${how ? `${how} ` : ""}доставлен ${sent}.${waiting ? ` ⏳ Не дошёл ${waiting}: придёт сам, как только человек нажмёт /start в Санта-боте.` : ""}${plan.reassigned.length ? ` У ${plan.reassigned.length} чел. поменялся подопечный — им ушло отдельное сообщение.` : ""}\n\nПроверить — /stata_santa`,
+  );
+});
+
+/** «📨 Дослать итог»: повторить отправку через Санта-бота тем, кому итог не дошёл. */
+admin.callbackQuery("sa:resend", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  const n = store(ctx).pendingResults().length;
+  if (!n || !ctx.deps.santaApi) return void (await ctx.reply("Досылать некому: итог через Санта-бота дошёл до всех."));
+  await ctx.reply(`Дослать итог жеребьёвки через Санта-бота ${n} чел.? Кто уже видел его в ВИШ боте, получит его ещё раз в Санта-боте. Кто Санта-бота не запускал, всё равно получит итог только после /start в нём.`, {
+    reply_markup: new InlineKeyboard().text("📨 Дослать", "sa:resend:go").text("Отмена", "sa:cancel"),
+  });
+});
+
+admin.callbackQuery("sa:resend:go", async (ctx) => {
+  await ctx.editMessageReplyMarkup().catch(() => undefined);
+  await ctx.answerCallbackQuery();
+  const list = store(ctx).pendingResults();
+  let sent = 0;
+  for (const p of list) {
+    if (await sendResult(ctx.deps, ctx.api, p.userId)) sent++;
+    await sleep(40);
+  }
+  logger.info({ tried: list.length, sent }, "santa: results resent");
+  const left = list.length - sent;
+  await ctx.reply(`📨 Дослал через Санта-бота: ${sent} из ${list.length}.${left ? ` ⏳ Не дошёл ${left}: эти люди ещё не нажимали /start в Санта-боте (или заблокировали его). Итог придёт сам после /start.` : ""}\n\nПроверить — /stata_santa`);
+});
+
+/** «📣 Напомнить про /start»: тем, кому итог не дошёл, ВИШ бот пишет, где его ждать. Только по кнопке админа. */
+const nudgeTargets = (ctx: BotContext): SantaPlayer[] => {
+  const s = store(ctx);
+  return s.pendingResults().filter((p) => !s.isMax(p.userId));
+};
+
+admin.callbackQuery("sa:nudge", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  const n = nudgeTargets(ctx).length;
+  const username = ctx.deps.santaBotUsername;
+  if (!n || !username) return void (await ctx.reply("Напоминать некому: итог через Санта-бота дошёл до всех."));
+  await ctx.reply(`Написать через ВИШ бота ${n} чел., что итог ждёт их в Санта-боте? Кому они дарят, в этом сообщении не будет. Текст:\n\n${nudgeText(username)}`, {
+    reply_markup: new InlineKeyboard().text("📣 Отправить", "sa:nudge:go").text("Отмена", "sa:cancel"),
+  });
+});
+
+admin.callbackQuery("sa:nudge:go", async (ctx) => {
+  await ctx.editMessageReplyMarkup().catch(() => undefined);
+  await ctx.answerCallbackQuery();
+  const username = ctx.deps.santaBotUsername;
+  const api = ctx.deps.mainApi ?? (ctx.santaBot ? null : ctx.api);
+  const list = nudgeTargets(ctx);
+  if (!username || !api || !list.length) return void (await ctx.reply("Напоминать некому."));
+  let ok = 0;
+  for (const p of list) {
+    try {
+      await api.sendMessage(p.userId, nudgeText(username));
+      ok++;
+    } catch (err) {
+      logger.info({ userId: p.userId, err: String(err).slice(0, 200) }, "santa: nudge not delivered");
+    }
+    await sleep(40);
+  }
+  logger.info({ tried: list.length, ok }, "santa: nudge");
+  await ctx.reply(`📣 Напомнил через ВИШ бота: ${ok} из ${list.length}. Как только человек нажмёт /start в Санта-боте, итог придёт ему сам.`);
 });
 
 admin.command("santa_del", async (ctx) => {

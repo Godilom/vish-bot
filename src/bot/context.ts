@@ -97,6 +97,8 @@ export interface Deps {
    */
   santaApi?: Api | null;
   mainApi?: Api | null;
+  /** @username Санта-бота: ссылка в напоминании «нажми /start» (решение 185). */
+  santaBotUsername?: string | null;
   /** Мост в мессенджер МАКС (MAX_BOT_TOKEN); null — бот только в Telegram. */
   max?: MaxBridge | null;
   /** ВИШБанк (решение 164); null — выключен (нет HTTP-сервера). */
