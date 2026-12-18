@@ -57,6 +57,15 @@ export function adminUid(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "MAX_ADM
 }
 
 /**
+ * Пускать ли этого человека (uid; у людей из МАКС — uid моста) хоть куда-то:
+ * список выключен, он админ или в списке. Этим же проверяют входы мимо
+ * Telegram — ВИШБанк, форму записи, ленту календаря, запись в Google/Яндекс.
+ */
+export function wlAllows(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "MAX_ADMIN_IDS">, uid: number): boolean {
+  return !wlOn(repo) || adminUid(repo, config, uid) || wlList(repo).includes(uid);
+}
+
+/**
  * Чатам, которым сейчас отвечаем на /my, хотя их нет в списке: ответ должен
  * пройти мимо whitelistOutbox. Живёт ровно на время обработки апдейта.
  */
@@ -75,9 +84,10 @@ function allowed(ctx: BotContext): "yes" | "open" | "no" {
 export const whitelistGate = new Composer<BotContext>();
 
 whitelistGate.use(async (ctx, next) => {
-  // Личка и inline-запросы; группы и каналы живут как раньше.
+  // Личка, inline-запросы и кнопки под inline-сообщениями (у них нет чата);
+  // группы и каналы живут как раньше.
   const privateChat = ctx.chat?.type === "private";
-  const personal = (privateChat && !!(ctx.message || ctx.editedMessage || ctx.callbackQuery)) || !!ctx.inlineQuery;
+  const personal = (privateChat && !!(ctx.message || ctx.editedMessage || ctx.callbackQuery)) || !!ctx.inlineQuery || (!!ctx.callbackQuery && !ctx.chat);
   if (!personal || !wlOn(ctx.deps.repo)) return next();
   const verdict = allowed(ctx);
   if (verdict === "yes") return next();
@@ -114,7 +124,7 @@ export function whitelistOutbox(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "
   return async (prev, method, payload, signal) => {
     const chatId = (payload as { chat_id?: unknown } | undefined)?.chat_id;
     if (typeof chatId !== "number" || chatId <= 0 || !DELIVERY.test(method) || answering.has(chatId) || !wlOn(repo)) return prev(method, payload, signal);
-    if (adminUid(repo, config, chatId) || wlList(repo).includes(chatId)) return prev(method, payload, signal);
+    if (wlAllows(repo, config, chatId)) return prev(method, payload, signal);
     logger.debug({ method }, "белый список: не отправлено");
     const result = ARRAY_RESULT.has(method) ? [] : method.startsWith("send") || method === "forwardMessage" ? { message_id: 0, date: Math.floor(Date.now() / 1000), chat: { id: chatId, type: "private" } } : method === "copyMessage" ? { message_id: 0 } : true;
     return { ok: true, result } as never;
