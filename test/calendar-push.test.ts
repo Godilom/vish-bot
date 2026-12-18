@@ -326,3 +326,27 @@ describe("прямая запись в Google: шифрование и сайт"
     expect(await feed("Google-Calendar-Importer")).toContain("Физика");
   });
 });
+
+describe("прямая запись: белый список (решение 180)", () => {
+  it("не из списка — его календарь больше не трогаем; вернули в список — догоняет", async () => {
+    const day = (n: number) => addDays(todayMsk(), n);
+    const lessons = [lesson("виш-11-23", day(1), "Физика")];
+    const { push, repo, fake } = setup(lessons, { CAL_PUSH: "all" });
+    repo.touchUser(8, "b", "B");
+    repo.updateUser(8, { groupKey: "виш-11-23" });
+    await connect(push, 8);
+    await push.tick();
+    const cal = repo.calLink(8, "google")!.calendarId!;
+    expect(fake.live(cal)).toEqual(["Физика (ЛК)"]);
+    repo.setMeta("techtime:on", "1");
+    repo.setMeta("techtime:list", "[]");
+    lessons.push(lesson("виш-11-23", day(2), "Химия"));
+    fake.calls = [];
+    await push.tick();
+    expect(fake.calls).toEqual([]);
+    expect(fake.live(cal)).toEqual(["Физика (ЛК)"]);
+    repo.setMeta("techtime:list", "[8]");
+    await push.tick();
+    expect(fake.live(cal)).toEqual(["Физика (ЛК)", "Химия (ЛК)"]);
+  });
+});
