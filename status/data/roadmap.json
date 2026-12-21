@@ -3327,6 +3327,21 @@
     "author": "none",
     "senior": "none"
    }
+  },
+  {
+   "id": "adr-191",
+   "adr": 191,
+   "date": "2026-12-21",
+   "group": "ai",
+   "kind": "change",
+   "title": "ВИШ AI: свой сервис ИИ",
+   "text": "Раньше ВИШ AI мог отвечать только через Claude API по официальному адресу. Теперь в .env можно указать свой адрес и ключ: прокси к Anthropic или OpenAI-совместимый сервис (AI_API=openai). Без новых строк всё работает как раньше.",
+   "status": "progress",
+   "review": {
+    "claude": "ok",
+    "author": "none",
+    "senior": "none"
+   }
   }
  ]
 }
