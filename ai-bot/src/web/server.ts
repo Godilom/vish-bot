@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Reply } from "../claude.js";
 import type { Config } from "../config.js";
-import { classify, documentToBlock, fileLabel, UNSUPPORTED_TEXT, type FileBlock } from "../files.js";
+import { classify, documentToBlock, fileLabel, pdfPages, UNSUPPORTED_TEXT, type FileBlock } from "../files.js";
 import { isAllowed, limitMessage } from "../limits.js";
 import type { Turn, Usage } from "../memory.js";
 import { replyText } from "../text.js";
@@ -72,10 +72,26 @@ const ERROR_TEXT = "Сейчас не получается ответить. П�
 /** Не чаще стольких запросов к API в минуту от человека (без учёта ответов модели — у них свои лимиты). */
 const API_PER_MIN = 120;
 
+interface FileBody {
+  name?: unknown;
+  type?: unknown;
+  data?: unknown;
+}
+
 interface SendBody {
   chatId?: unknown;
   text?: unknown;
-  file?: { name?: unknown; type?: unknown; data?: unknown };
+  /** Один файл — так присылала первая версия страницы. */
+  file?: FileBody;
+  /** До AI_WEB_MAX_FILES файлов (решение 194). */
+  files?: unknown;
+}
+
+/** Подписи файлов в истории чата: «PDF: лаба.pdf, картинка: схема.jpg». */
+export function filesLabel(labels: string[]): string | undefined {
+  if (!labels.length) return undefined;
+  const all = labels.join(", ");
+  return all.length > 500 ? `${all.slice(0, 497)}…` : all;
 }
 
 class HttpError extends Error {
@@ -92,8 +108,10 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
   const now = deps.now ?? Date.now;
   const webDir = deps.webDir ?? DEFAULT_WEB_DIR;
   const maxFileBytes = cfg.maxFileMb * 1024 * 1024;
-  // base64 длиннее файла на треть, плюс текст вопроса.
-  const maxBody = Math.ceil((maxFileBytes * 4) / 3) + 64 * 1024;
+  const maxTotalBytes = Math.max(maxFileBytes, cfg.webMaxTotalMb * 1024 * 1024);
+  // base64 длиннее файлов на треть, плюс текст вопроса и имена.
+  const maxBody = Math.ceil((maxTotalBytes * 4) / 3) + 64 * 1024;
+  const tooBig = `Файлы вместе больше ${Math.round(maxTotalBytes / 1024 / 1024)} МБ, столько я не возьму.`;
   const hits = new Map<number, number[]>();
   const staticCache = new Map<string, Buffer>();
 
@@ -119,7 +137,7 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
     new Promise((resolve, reject) => {
       const declared = Number(req.headers["content-length"] ?? 0);
       if (declared > maxBody) {
-        reject(new HttpError(413, `Файл больше ${cfg.maxFileMb} МБ, такой я не возьму.`));
+        reject(new HttpError(413, tooBig));
         req.resume();
         return;
       }
@@ -128,7 +146,7 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
       req.on("data", (c: Buffer) => {
         size += c.length;
         if (size > maxBody) {
-          reject(new HttpError(413, `Файл больше ${cfg.maxFileMb} МБ, такой я не возьму.`));
+          reject(new HttpError(413, tooBig));
           req.destroy();
           return;
         }
@@ -159,37 +177,48 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
   async function send(req: IncomingMessage, res: ServerResponse, user: WebUser): Promise<void> {
     const body = (await readBody(req)) as SendBody;
     const rawText = typeof body.text === "string" ? body.text.trim() : "";
-    const f = body.file && typeof body.file === "object" ? body.file : undefined;
-    if (!rawText && !f) throw new HttpError(400, "Пустое сообщение.");
+    const raw: FileBody[] = Array.isArray(body.files) ? (body.files as unknown[]).filter((x): x is FileBody => Boolean(x) && typeof x === "object") : body.file && typeof body.file === "object" ? [body.file] : [];
+    if (!rawText && !raw.length) throw new HttpError(400, "Пустое сообщение.");
+    if (raw.length > cfg.webMaxFiles) throw new HttpError(400, `За раз можно приложить до ${cfg.webMaxFiles} файлов.`);
     const chatId = typeof body.chatId === "string" && body.chatId ? body.chatId : undefined;
     if (chatId && !store.get(user.id, chatId)) throw new HttpError(404, "Чат не найден: возможно, он удалён.");
 
-    let file: { name: string; kind: ReturnType<typeof classify>; data: Uint8Array } | undefined;
-    if (f) {
+    const files: Array<{ name: string; kind: ReturnType<typeof classify>; data: Uint8Array }> = [];
+    let totalBytes = 0;
+    for (const f of raw) {
       const name = (typeof f.name === "string" && f.name.trim() ? f.name.trim() : "файл").slice(0, 120);
       const kind = classify(name, typeof f.type === "string" ? f.type : undefined);
-      if (kind.kind === "unsupported") throw new HttpError(400, UNSUPPORTED_TEXT);
-      if (typeof f.data !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(f.data)) throw new HttpError(400, "Файл не дошёл целиком, попробуй ещё раз.");
+      if (kind.kind === "unsupported") throw new HttpError(400, `«${name}»: ${UNSUPPORTED_TEXT}`);
+      if (typeof f.data !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(f.data)) throw new HttpError(400, `«${name}» не дошёл целиком, попробуй ещё раз.`);
       const data = new Uint8Array(Buffer.from(f.data, "base64"));
-      if (data.byteLength === 0) throw new HttpError(400, "Файл пустой.");
-      if (data.byteLength > maxFileBytes) throw new HttpError(413, `Файл больше ${cfg.maxFileMb} МБ, такой я не возьму.`);
-      file = { name, kind, data };
+      if (data.byteLength === 0) throw new HttpError(400, `«${name}» пустой.`);
+      if (data.byteLength > maxFileBytes) throw new HttpError(413, `«${name}» больше ${cfg.maxFileMb} МБ, такой я не возьму.`);
+      totalBytes += data.byteLength;
+      if (totalBytes > maxTotalBytes) throw new HttpError(413, tooBig);
+      files.push({ name, kind, data });
     }
 
-    const stop = limitMessage(cfg, usage, busy, user.id, Boolean(file));
+    // Лимит файлов в день считает сообщения с файлами: одно сообщение — один, сколько бы файлов в нём ни было.
+    const stop = limitMessage(cfg, usage, busy, user.id, files.length > 0);
     if (stop) throw new HttpError(429, stop);
 
     const admin = cfg.adminIds.has(user.id);
-    const question = rawText.length > cfg.maxInputChars ? `${rawText.slice(0, cfg.maxInputChars)}…` : rawText || "Что здесь? Кратко.";
-    const label = file ? fileLabel(file.name, file.kind) : undefined;
+    const question = rawText.length > cfg.maxInputChars ? `${rawText.slice(0, cfg.maxInputChars)}…` : rawText || (files.length > 1 ? "Что в этих файлах? Кратко." : "Что здесь? Кратко.");
+    const label = filesLabel(files.map((f) => fileLabel(f.name, f.kind)));
     busy.add(user.id);
     const started = now();
     let ping: NodeJS.Timeout | undefined;
     try {
       const blocks: FileBlock[] = [];
-      if (file) {
+      let pages = 0;
+      for (const file of files) {
         const block = await documentToBlock(file.name, file.kind, file.data, cfg);
-        if (typeof block === "string") throw new HttpError(400, block); // файл не подошёл: лимит не тратится
+        // Файл не подошёл: лимит не тратится, в ответе — какой именно.
+        if (typeof block === "string") throw new HttpError(400, files.length > 1 ? `«${file.name}»: ${block}` : block);
+        if (file.kind.kind === "pdf") {
+          pages += await pdfPages(file.data);
+          if (pages > cfg.webMaxPages) throw new HttpError(400, `В PDF вместе больше ${cfg.webMaxPages} стр., столько за раз я не прочитаю. Пришли нужные страницы.`);
+        }
         blocks.push(block);
       }
       const chat = chatId ? store.get(user.id, chatId)! : store.create(user.id, titleFrom(rawText, label));
@@ -222,10 +251,11 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
         return;
       }
       // Оборванный ответ тоже стоил денег, если модель успела начать.
-      if (!r.aborted || r.inputTokens > 0) usage.record(user.id, r.inputTokens, r.outputTokens, Boolean(file), admin);
-      log("web_reply", { user: user.id, file: file ? file.kind.kind : "none", in: r.inputTokens, out: r.outputTokens, ms: now() - started, cut: r.cut, refused: r.refused, aborted: Boolean(r.aborted) });
+      if (!r.aborted || r.inputTokens > 0) usage.record(user.id, r.inputTokens, r.outputTokens, files.length > 0, admin);
+      log("web_reply", { user: user.id, file: files.length ? files.map((f) => f.kind.kind).join("+").slice(0, 120) : "none", files: files.length, in: r.inputTokens, out: r.outputTokens, ms: now() - started, cut: r.cut, refused: r.refused, aborted: Boolean(r.aborted) });
       const text = r.aborted ? r.text : replyText(r);
-      if (text) store.addExchange(user.id, chat.id, { text: question, ...(label ? { file: label } : {}) }, text);
+      // Чат могли удалить, пока шёл ответ: тогда сохранять некуда.
+      if (text && store.get(user.id, chat.id)) store.addExchange(user.id, chat.id, { text: question, ...(label ? { file: label } : {}) }, text);
       event({ t: "done", text, cut: r.cut, refused: r.refused, aborted: Boolean(r.aborted), ...limits(user.id) });
     } finally {
       if (ping) clearInterval(ping);
@@ -242,6 +272,8 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
         ...limits(user.id),
         maxFileMb: cfg.maxFileMb,
         maxPdfPages: cfg.maxPdfPages,
+        maxFiles: cfg.webMaxFiles,
+        maxTotalMb: cfg.webMaxTotalMb,
         photoMaxPx: cfg.photoMaxPx,
         maxInputChars: cfg.maxInputChars,
         keepDays: cfg.webKeepDays,

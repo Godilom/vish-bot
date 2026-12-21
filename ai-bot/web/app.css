@@ -158,8 +158,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .send .i-stop { display: none; }
 .send.stop .i-send { display: none; }
 .send.stop .i-stop { display: block; fill: currentColor; stroke: none; }
-.attachment { display: flex; align-items: center; gap: 6px; background: var(--sunken); border-radius: 10px; padding: 4px 4px 4px 10px; margin: 0 0 8px; font-size: 14px; max-width: 100%; }
-.attachment[hidden] { display: none; }
+.attachments { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; max-height: 30vh; overflow-y: auto; }
+.attachments[hidden] { display: none; }
+.attachment { display: flex; align-items: center; gap: 6px; background: var(--sunken); border-radius: 10px; padding: 4px 4px 4px 10px; font-size: 14px; max-width: 100%; }
 .attachment-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachment-remove { width: 28px; height: 28px; border-radius: 8px; font-size: 20px; line-height: 1; color: var(--muted); }
 .notice { font-size: 13px; color: var(--muted); text-align: center; padding: 0 8px 6px; }

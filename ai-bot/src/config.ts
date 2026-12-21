@@ -71,6 +71,12 @@ export interface Config {
   webKeepDays: number;
   /** Сколько чатов хранится у одного человека; старые сверх этого удаляются. */
   webMaxChats: number;
+  /** Сколько файлов можно приложить к одному сообщению в приложении (решение 194). */
+  webMaxFiles: number;
+  /** Сколько мегабайт все файлы одного сообщения вместе. */
+  webMaxTotalMb: number;
+  /** Сколько страниц PDF во всех файлах одного сообщения вместе. */
+  webMaxPages: number;
 }
 
 /** Разбор .env: KEY=value, # комментарии, кавычки вокруг значения. */
@@ -178,7 +184,7 @@ function knowledgeConfig(env: NodeJS.ProcessEnv): Pick<Config, "knowledgeUrl" | 
  * или портом AI_WEB_PORT (для разработки). Порт по умолчанию — SERVER_PORT,
  * который Pterodactyl передаёт серверу сам.
  */
-function webConfig(env: NodeJS.ProcessEnv): Pick<Config, "webUrl" | "webPort" | "webDbFile" | "webKeepDays" | "webMaxChats"> {
+function webConfig(env: NodeJS.ProcessEnv): Pick<Config, "webUrl" | "webPort" | "webDbFile" | "webKeepDays" | "webMaxChats" | "webMaxFiles" | "webMaxTotalMb" | "webMaxPages"> {
   const webUrl = (env.AI_WEB_URL?.trim() ?? "").replace(/\/+$/, "");
   if (webUrl && !/^https:\/\/[^\s/]+(\/\S*)?$/.test(webUrl)) throw new Error(`AI_WEB_URL: нужен адрес https://…, сейчас «${webUrl}»`);
   const explicitPort = int(env, "AI_WEB_PORT", 0, 0, 65535);
@@ -191,5 +197,8 @@ function webConfig(env: NodeJS.ProcessEnv): Pick<Config, "webUrl" | "webPort" | 
     webDbFile: env.AI_WEB_DB?.trim() || path.resolve(process.cwd(), "web-chats.db"),
     webKeepDays: int(env, "AI_WEB_KEEP_DAYS", 30, 1, 3650),
     webMaxChats: int(env, "AI_WEB_MAX_CHATS", 50, 1, 1000),
+    webMaxFiles: int(env, "AI_WEB_MAX_FILES", 20, 1, 20),
+    webMaxTotalMb: int(env, "AI_WEB_MAX_TOTAL_MB", 30, 1, 30),
+    webMaxPages: int(env, "AI_WEB_MAX_PAGES", 100, 1, 100),
   };
 }

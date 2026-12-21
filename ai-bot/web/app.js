@@ -12,7 +12,7 @@ const el = {
   openSidebar: $("openSidebar"), closeSidebar: $("closeSidebar"), newChatSide: $("newChatSide"), newChatTop: $("newChatTop"),
   chatTitle: $("chatTitle"), scroller: $("scroller"), welcome: $("welcome"), greeting: $("greeting"), chips: $("chips"),
   messages: $("messages"), notice: $("notice"), composer: $("composer"), input: $("input"), file: $("file"), hint: $("hint"),
-  send: $("send"), attachment: $("attachment"), attachmentName: $("attachmentName"), removeAttachment: $("removeAttachment"),
+  send: $("send"), attachments: $("attachments"),
   gate: $("gate"), gateText: $("gateText"), dialog: $("dialog"), dialogForm: $("dialogForm"), dialogTitle: $("dialogTitle"),
   dialogInput: $("dialogInput"), dialogCancel: $("dialogCancel"), toast: $("toast"),
 };
@@ -23,7 +23,8 @@ const state = {
   chatId: null,
   /** Идёт ответ: { ctrl } — можно остановить. */
   sending: null,
-  attachment: null, // { name, type, data(base64), size }
+  /** Файлы к следующему сообщению: [{ name, type, data(base64), size }]. */
+  attachments: [],
   stick: true,
 };
 
@@ -120,13 +121,6 @@ async function copyText(text) {
   toast("Скопировано");
 }
 
-function confirmAsk(message) {
-  return new Promise((resolve) => {
-    if (versionAtLeast("6.2")) tg.showConfirm(message, (ok) => resolve(Boolean(ok)));
-    else resolve(window.confirm(message));
-  });
-}
-
 function promptTitle(current) {
   return new Promise((resolve) => {
     el.dialogTitle.textContent = "Название чата";
@@ -200,15 +194,27 @@ function renderChatList() {
   }
 }
 
+/**
+ * Меню чата. «Удалить» в нём и есть подтверждение: второе окно Telegram,
+ * открытое из колбэка первого, часть клиентов не показывает — и удаление
+ * молча не происходило (решение 194).
+ */
 function chatMenu(chat) {
   const pick = (id) => (id === "rename" ? renameChat(chat) : id === "delete" ? deleteChat(chat) : null);
   if (versionAtLeast("6.2")) {
     tg.showPopup(
-      { title: chat.title.slice(0, 64), message: "Что сделать с чатом?", buttons: [{ id: "rename", type: "default", text: "Переименовать" }, { id: "delete", type: "destructive", text: "Удалить" }, { type: "cancel" }] },
-      pick,
+      {
+        title: chat.title.slice(0, 64),
+        message: "Что сделать с чатом? Удалённый чат не вернуть.",
+        buttons: [{ id: "rename", type: "default", text: "Переименовать" }, { id: "delete", type: "destructive", text: "Удалить навсегда" }, { type: "cancel" }],
+      },
+      // Колбэк приходит, пока окно ещё закрывается: следующий шаг — после него.
+      (id) => setTimeout(() => pick(id), 0),
     );
+  } else if (window.confirm("Удалить этот чат? Вернуть его не получится. «Отмена» — переименовать.")) {
+    pick("delete");
   } else {
-    pick(window.confirm("Удалить этот чат? «Отмена» — переименовать.") ? "delete" : "rename");
+    pick("rename");
   }
 }
 
@@ -226,12 +232,14 @@ async function renameChat(chat) {
 }
 
 async function deleteChat(chat) {
-  if (!(await confirmAsk("Удалить чат? Вернуть его не получится."))) return;
   try {
     await api(`/api/chats/${chat.id}`, { method: "DELETE" });
     state.chats = state.chats.filter((c) => c.id !== chat.id);
-    if (chat.id === state.chatId) newChat();
-    else renderChatList();
+    if (chat.id === state.chatId) {
+      // Удалили открытый чат, пока он ещё отвечал: ответ обрываем, экран — пустой новый чат.
+      state.sending?.ctrl.abort();
+      newChat(true);
+    } else renderChatList();
     haptic("success");
   } catch (err) {
     toast(err.message);
@@ -378,8 +386,8 @@ async function openChat(id) {
   }
 }
 
-function newChat() {
-  if (state.sending) return;
+function newChat(force = false) {
+  if (state.sending && force !== true) return;
   state.chatId = null;
   el.messages.textContent = "";
   el.chatTitle.textContent = "ВИШ AI";
@@ -436,16 +444,35 @@ function updateSend() {
   const busy = Boolean(state.sending);
   el.send.classList.toggle("stop", busy);
   el.send.setAttribute("aria-label", busy ? "Остановить" : "Отправить");
-  el.send.disabled = !busy && !el.input.value.trim() && !state.attachment;
+  el.send.disabled = !busy && !el.input.value.trim() && !state.attachments.length;
   const len = el.input.value.length;
   const max = state.me?.maxInputChars ?? 0;
   el.hint.textContent = max && len > max * 0.8 ? `${len} / ${max}` : "";
 }
 
-function setAttachment(a) {
-  state.attachment = a;
-  el.attachment.hidden = !a;
-  el.attachmentName.textContent = a ? a.name : "";
+function setAttachments(list) {
+  state.attachments = list;
+  el.attachments.textContent = "";
+  el.attachments.hidden = !list.length;
+  list.forEach((a, i) => {
+    const row = document.createElement("div");
+    row.className = "attachment";
+    const icon = document.createElement("span");
+    icon.className = "attachment-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "📎";
+    const name = document.createElement("span");
+    name.className = "attachment-name";
+    name.textContent = a.name;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "attachment-remove";
+    remove.setAttribute("aria-label", `Убрать ${a.name}`);
+    remove.textContent = "×";
+    remove.onclick = () => setAttachments(state.attachments.filter((_, j) => j !== i));
+    row.append(icon, name, remove);
+    el.attachments.append(row);
+  });
   updateSend();
 }
 
@@ -481,20 +508,40 @@ async function shrinkImage(file, maxPx) {
 }
 
 el.file.addEventListener("change", async () => {
-  let f = el.file.files?.[0];
+  const picked = [...(el.file.files ?? [])];
   el.file.value = "";
-  if (!f || !state.me) return;
+  if (!picked.length || !state.me) return;
   if (state.me.fileLimit === 0) return toast("Файлы сейчас не принимаются.");
-  if (f.type.startsWith("image/")) f = await shrinkImage(f, state.me.photoMaxPx || 1568);
-  if (f.size > state.me.maxFileMb * 1024 * 1024) return toast(`Файл больше ${state.me.maxFileMb} МБ, такой я не возьму.`);
-  try {
-    setAttachment({ name: f.name, type: f.type, data: await readAsBase64(f) });
-    if (finePointer.matches) el.input.focus();
-  } catch {
-    toast("Не получилось прочитать файл.");
+  const maxFiles = state.me.maxFiles || 1;
+  const maxTotal = (state.me.maxTotalMb || state.me.maxFileMb) * 1024 * 1024;
+  const list = [...state.attachments];
+  let total = list.reduce((s, a) => s + a.size, 0);
+  const problems = [];
+  for (let f of picked) {
+    if (list.length >= maxFiles) {
+      problems.push(`За раз можно приложить до ${maxFiles} файлов.`);
+      break;
+    }
+    if (f.type.startsWith("image/")) f = await shrinkImage(f, state.me.photoMaxPx || 1568);
+    if (f.size > state.me.maxFileMb * 1024 * 1024) {
+      problems.push(`«${f.name}» больше ${state.me.maxFileMb} МБ.`);
+      continue;
+    }
+    if (total + f.size > maxTotal) {
+      problems.push(`Файлы вместе больше ${Math.round(maxTotal / 1024 / 1024)} МБ.`);
+      break;
+    }
+    try {
+      list.push({ name: f.name, type: f.type, size: f.size, data: await readAsBase64(f) });
+      total += f.size;
+    } catch {
+      problems.push(`«${f.name}» не получилось прочитать.`);
+    }
   }
+  setAttachments(list);
+  if (problems.length) toast(problems[0]);
+  if (finePointer.matches) el.input.focus();
 });
-el.removeAttachment.onclick = () => setAttachment(null);
 
 el.input.addEventListener("input", () => {
   autosize();
@@ -554,16 +601,16 @@ async function* readEvents(res) {
 
 async function send() {
   const text = el.input.value.trim();
-  const file = state.attachment;
-  if (!text && !file) return;
+  const files = state.attachments;
+  if (!text && !files.length) return;
   if (state.me?.left != null && state.me.left <= 0) return toast("На сегодня сообщения закончились.");
 
   const wasEmpty = !el.messages.childElementCount;
   showWelcome(false);
-  const mine = userMessage(text, file ? file.name : undefined);
+  const mine = userMessage(text, files.length ? files.map((f) => f.name).join(", ") : undefined);
   el.input.value = "";
   autosize();
-  setAttachment(null);
+  setAttachments([]);
   const m = aiMessage();
   setStatus(m, true);
   state.stick = true;
@@ -586,7 +633,7 @@ async function send() {
   try {
     const res = await api("/api/send", {
       method: "POST",
-      body: JSON.stringify({ chatId: state.chatId ?? undefined, text, ...(file ? { file: { name: file.name, type: file.type, data: file.data } } : {}) }),
+      body: JSON.stringify({ chatId: state.chatId ?? undefined, text, ...(files.length ? { files: files.map((f) => ({ name: f.name, type: f.type, data: f.data })) } : {}) }),
       signal: ctrl.signal,
     });
     for await (const ev of readEvents(res)) {
@@ -623,7 +670,7 @@ async function send() {
       if (wasEmpty) showWelcome(true);
       el.input.value = text;
       autosize();
-      if (file) setAttachment(file);
+      if (files.length) setAttachments(files);
       if (err.status === 401 || err.status === 403) showGate(err.message);
       else toast(err.message);
     } else notes.push({ text: "Связь прервалась. Попробуй ещё раз.", error: true });
