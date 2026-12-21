@@ -36,6 +36,17 @@ export const SYSTEM_WEB = [
   "Если не знаешь — так и скажи, не выдумывай.",
 ].join("\n");
 
+/** Промпт мини-приложения для другого сервиса: без слов про Claude, их там может и не быть. */
+export function webSystem(api: Config["api"]): string {
+  return api === "anthropic" ? SYSTEM_WEB : SYSTEM_WEB.replace(" Работаешь на модели Claude от Anthropic.", "");
+}
+
+/** Что нужно боту и мини-приложению от сервиса ИИ: Claude или OpenAI-совместимый (см. openai.ts). */
+export interface AiClient {
+  reply(history: Turn[], question: string, files?: FileBlock[]): Promise<Reply>;
+  stream(history: Turn[], question: string, files: FileBlock[], onText: (delta: string) => void, signal?: AbortSignal): Promise<Reply>;
+}
+
 export const REFUSAL_TEXT = "С этим я помочь не могу. Попробуй спросить иначе.";
 
 export interface Reply {
@@ -70,13 +81,14 @@ export function buildRequest(cfg: Config, history: Turn[], question: string, fil
   };
 }
 
-export class Claude {
+export class Claude implements AiClient {
   private readonly client: Anthropic;
 
   constructor(private readonly cfg: Config) {
     // Повторы SDK (429/5xx) оставлены по умолчанию — 2 попытки. Таймаут 3 минуты:
     // ответ до 10240 токенов Haiku пишет дольше минуты.
-    this.client = new Anthropic({ apiKey: cfg.anthropicKey, timeout: 180_000 });
+    // AI_BASE_URL — свой адрес с тем же API (прокси к Anthropic); без него — официальный.
+    this.client = new Anthropic({ apiKey: cfg.apiKey, timeout: 180_000, ...(cfg.baseUrl ? { baseURL: cfg.baseUrl } : {}) });
   }
 
   async reply(history: Turn[], question: string, files: FileBlock[] = []): Promise<Reply> {

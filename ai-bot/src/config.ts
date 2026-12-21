@@ -7,12 +7,19 @@ import path from "node:path";
 
 export type Effort = "low" | "medium" | "high";
 
+/** Какой API у сервиса ИИ: Anthropic Messages или OpenAI-совместимый Chat Completions. */
+export type ApiFormat = "anthropic" | "openai";
+
 export interface Config {
   /** Токен бота от @BotFather. */
   botToken: string;
-  /** Ключ Anthropic API. */
-  anthropicKey: string;
-  /** Модель. По ТЗ — Haiku 5.5. */
+  /** Ключ сервиса ИИ: AI_API_KEY, а если его нет — ANTHROPIC_API_KEY. */
+  apiKey: string;
+  /** Формат API: anthropic (по умолчанию) или openai. */
+  api: ApiFormat;
+  /** Свой адрес сервиса (прокси, OpenRouter и т.п.). Пусто — официальный адрес Anthropic или OpenAI. */
+  baseUrl: string;
+  /** Модель. По ТЗ — Haiku 5.5; для openai задаётся явно. */
   model: string;
   /** Глубина размышления: low — дешевле всего. */
   effort: Effort;
@@ -103,17 +110,26 @@ function ids(raw: string | undefined): Set<number> {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const botToken = env.AI_BOT_TOKEN?.trim() ?? "";
-  const anthropicKey = env.ANTHROPIC_API_KEY?.trim() ?? "";
-  const missing = [!botToken && "AI_BOT_TOKEN", !anthropicKey && "ANTHROPIC_API_KEY"].filter(Boolean);
+  const apiKey = env.AI_API_KEY?.trim() || env.ANTHROPIC_API_KEY?.trim() || "";
+  const missing = [!botToken && "AI_BOT_TOKEN", !apiKey && "ANTHROPIC_API_KEY"].filter(Boolean);
   if (missing.length) throw new Error(`В .env не заданы: ${missing.join(", ")}`);
+
+  const api = (env.AI_API?.trim().toLowerCase() || "anthropic") as ApiFormat;
+  if (api !== "anthropic" && api !== "openai") throw new Error(`AI_API: anthropic или openai, сейчас «${api}»`);
+  const baseUrl = (env.AI_BASE_URL?.trim() ?? "").replace(/\/+$/, "");
+  if (baseUrl && !/^https?:\/\/[^\s]+$/.test(baseUrl)) throw new Error(`AI_BASE_URL: нужен адрес вида https://…, сейчас «${baseUrl}»`);
+  const model = env.AI_MODEL?.trim() || (api === "anthropic" ? "claude-haiku-5-5" : "");
+  if (!model) throw new Error("AI_MODEL: для AI_API=openai укажи модель сервиса");
 
   const effort = (env.AI_EFFORT?.trim() || "low") as Effort;
   if (!["low", "medium", "high"].includes(effort)) throw new Error(`AI_EFFORT: low, medium или high, сейчас «${effort}»`);
 
   return {
     botToken,
-    anthropicKey,
-    model: env.AI_MODEL?.trim() || "claude-haiku-5-5",
+    apiKey,
+    api,
+    baseUrl,
+    model,
     effort,
     thinkingOff: ["off", "0", "false", "no"].includes((env.AI_THINKING ?? "").trim().toLowerCase()),
     maxTokens: int(env, "AI_MAX_TOKENS", 10240, 128, 16000),

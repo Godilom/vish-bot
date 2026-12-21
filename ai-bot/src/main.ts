@@ -1,10 +1,11 @@
 /**
- * ВИШ AI: тонкий чат-бот поверх Claude. Только личные сообщения: текст, фото,
+ * ВИШ AI: тонкий чат-бот поверх Claude (или OpenAI-совместимого сервиса, AI_API=openai). Только личные сообщения: текст, фото,
  * PDF и текстовые файлы.
  * В логах — только id и цифры, без текста сообщений (репозиторий публичный).
  */
 import { Bot, InlineKeyboard, type Context } from "grammy";
-import { Claude, costUsd } from "./claude.js";
+import { createAi } from "./ai.js";
+import { costUsd } from "./claude.js";
 import { loadConfig, loadDotEnv } from "./config.js";
 import { classify, documentToBlock, downloadTelegramFile, fileLabel, imageBlock, pickPhoto, UNSUPPORTED_TEXT, type FileBlock } from "./files.js";
 import { isAllowed, limitMessage } from "./limits.js";
@@ -20,7 +21,7 @@ function log(event: string, data: Record<string, number | string | boolean> = {}
 async function main(): Promise<void> {
   loadDotEnv();
   const cfg = loadConfig();
-  const claude = new Claude(cfg);
+  const claude = createAi(cfg);
   const history = new History(cfg.historyTurns, cfg.historyTtlMin * 60_000);
   const usage = new Usage(cfg.dailyLimit, Date.now, { dailyFileLimit: cfg.dailyFileLimit, dailyGlobalLimit: cfg.dailyGlobalLimit, file: cfg.usageFile });
   const bot = new Bot(cfg.botToken);
@@ -50,8 +51,9 @@ async function main(): Promise<void> {
     const u = usage.today();
     await ctx.reply(
       `Сегодня (${u.day}): ${u.requests} ответов, ${u.users} чел.${u.globalLimit ? ` Общий потолок: ${u.globalLimit}.` : ""}\n` +
-        `Токены: вход ${u.inputTokens}, выход ${u.outputTokens}\n` +
-        `≈ $${costUsd(u.inputTokens, u.outputTokens).toFixed(4)}`,
+        `Токены: вход ${u.inputTokens}, выход ${u.outputTokens}` +
+        // Цена посчитана по тарифу Haiku 5.5: для другой модели или сервиса она неверна.
+        (cfg.api === "anthropic" && cfg.model === "claude-haiku-5-5" ? `\n≈ $${costUsd(u.inputTokens, u.outputTokens).toFixed(4)}` : ""),
     );
   });
 
@@ -178,7 +180,7 @@ async function main(): Promise<void> {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 
-  log("start", { model: cfg.model, effort: cfg.effort, thinking: cfg.thinkingOff ? "off" : "adaptive", maxTokens: cfg.maxTokens, history: cfg.historyTurns, files: cfg.dailyFileLimit });
+  log("start", { api: cfg.api, customUrl: Boolean(cfg.baseUrl), model: cfg.model, effort: cfg.effort, thinking: cfg.thinkingOff ? "off" : "adaptive", maxTokens: cfg.maxTokens, history: cfg.historyTurns, files: cfg.dailyFileLimit });
   await bot.start({ allowed_updates: ["message"], drop_pending_updates: true });
 }
 
