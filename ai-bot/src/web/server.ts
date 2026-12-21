@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Reply } from "../claude.js";
 import type { Config } from "../config.js";
+import { ERROR_TEXT, errorInfo, userErrorText } from "../errors.js";
 import { classify, documentToBlock, fileLabel, pdfPages, UNSUPPORTED_TEXT, type FileBlock } from "../files.js";
 import { isAllowed, limitMessage } from "../limits.js";
 import type { Turn, Usage } from "../memory.js";
@@ -68,7 +69,6 @@ const CSP = [
   "object-src 'none'",
 ].join("; ");
 
-const ERROR_TEXT = "Сейчас не получается ответить. Попробуй чуть позже.";
 /** Не чаще стольких запросов к API в минуту от человека (без учёта ответов модели — у них свои лимиты). */
 const API_PER_MIN = 120;
 
@@ -245,9 +245,9 @@ export function createWebHandler(deps: WebDeps): (req: IncomingMessage, res: Ser
       try {
         r = await deps.stream(history, question, blocks, (d) => event({ t: "text", d }), ac.signal);
       } catch (err) {
-        const status = (err as { status?: number }).status ?? 0;
-        log("web_error", { user: user.id, status, ms: now() - started });
-        event({ t: "error", message: ERROR_TEXT });
+        const info = errorInfo(err);
+        log("web_error", { user: user.id, ...info, ms: now() - started });
+        event({ t: "error", message: userErrorText(info) });
         return;
       }
       // Оборванный ответ тоже стоил денег, если модель успела начать.

@@ -7,6 +7,7 @@ import { Bot, InlineKeyboard, type Context } from "grammy";
 import { createAi } from "./ai.js";
 import { Knowledge } from "./knowledge.js";
 import { costUsd } from "./claude.js";
+import { errorInfo, userErrorText } from "./errors.js";
 import { loadConfig, loadDotEnv } from "./config.js";
 import { classify, documentToBlock, downloadTelegramFile, fileLabel, imageBlock, pickPhoto, UNSUPPORTED_TEXT, type FileBlock } from "./files.js";
 import { isAllowed, limitMessage } from "./limits.js";
@@ -107,9 +108,9 @@ async function main(): Promise<void> {
       if (!r.refused && r.text) history.add(chatId, { user: file ? `[${file.label}] ${question}` : question, assistant: r.text });
       for (const part of splitForTelegram(text)) await ctx.reply(part);
     } catch (err) {
-      const status = (err as { status?: number }).status ?? 0;
-      log("error", { user: userId, status, ms: Date.now() - started });
-      await ctx.reply("Сейчас не получается ответить. Попробуй чуть позже.").catch(() => {});
+      const info = errorInfo(err);
+      log("error", { user: userId, ...info, ms: Date.now() - started });
+      await ctx.reply(userErrorText(info)).catch(() => {});
     } finally {
       clearInterval(typing);
       busy.delete(userId);
