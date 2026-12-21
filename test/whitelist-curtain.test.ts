@@ -108,7 +108,7 @@ describe("белый список: бот Санты", () => {
 });
 
 describe("белый список: кнопка под inline-сообщением", () => {
-  it("чужому — пустой ответ, без всплывашки и правок", async () => {
+  it("чужому — ни ответа, ни правок", async () => {
     const repo = new Repo(openDatabase(":memory:"));
     const bot = createBot(deps(repo));
     bot.botInfo = me(1, "vish_bot");
@@ -119,7 +119,7 @@ describe("белый список: кнопка под inline-сообщение
     });
     lock(repo);
     await bot.handleUpdate({ update_id: uid++, callback_query: { id: "cb", from: from(7), chat_instance: "1", inline_message_id: "AAA", data: "more:session" } });
-    expect(calls).toEqual([{ method: "answerCallbackQuery", payload: { callback_query_id: "cb" } }]);
+    expect(calls).toEqual([]);
   });
 });
 

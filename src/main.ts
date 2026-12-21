@@ -142,7 +142,7 @@ async function main(): Promise<void> {
 
   // Тот же бот в мессенджере МАКС: люди оттуда для бота — те же пользователи (src/max/).
   const max = config.MAX_BOT_TOKEN
-    ? new MaxBridge({ token: config.MAX_BOT_TOKEN, proxyUrl: config.HTTPS_PROXY, repo, botToken: config.BOT_TOKEN, newsChatIds: config.NEWS_CHANNEL_IDS, menuFor })
+    ? new MaxBridge({ token: config.MAX_BOT_TOKEN, proxyUrl: config.HTTPS_PROXY, repo, botToken: config.BOT_TOKEN, newsChatIds: config.NEWS_CHANNEL_IDS, menuFor, allows: (uid) => wlAllows(repo, config, uid) })
     : null;
   if (!max) logger.info("MAX bridge disabled: MAX_BOT_TOKEN not set");
   // ВИШБанк (решение 164): кошелёк премии «ВИШенка», мини-приложение в Telegram и МАКС.

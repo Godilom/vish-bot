@@ -135,8 +135,6 @@ const inFlightByChat = new Map<number, number>();
 let inFlightGlobal = 0;
 /** О лимите говорим один раз за день на человека/чат — иначе бот спамит отказами. */
 const limitNoticed = new Set<string>();
-/** «Здесь я не болтаю» — один раз на чат за время работы процесса. */
-const disabledNoticed = new Set<number>();
 /** Сбои модели не пересказываем чаще раза в 10 минут на чат. */
 const errorNoticedAt = new Map<number, number>();
 
@@ -153,7 +151,6 @@ export function resetGroupChatState(): void {
   inFlightByChat.clear();
   inFlightGlobal = 0;
   limitNoticed.clear();
-  disabledNoticed.clear();
   errorNoticedAt.clear();
 }
 
@@ -179,6 +176,23 @@ groupChatHandlers.chatType(["group", "supergroup"]).command(["chaton", "chatoff"
 groupChatHandlers.chatType(["group", "supergroup"]).command("chatabout", async (ctx) => {
   if (!ctx.deps.chat || !chatEnabled(ctx.deps, ctx.chat.id) || !(await mayDescribeChat(ctx))) return;
   await askAboutChat(ctx.api, ctx.deps, ctx.chat.id);
+});
+
+/**
+ * Выключенный чат: бот молчит для всех, кроме своих админов (решение 190).
+ * Кнопки под старыми сообщениями бота в таком чате не отвечают даже пустым
+ * ответом — как у бота, который не работает. Чаты-источники новостей живут
+ * по своим правилам (news.ts), там бот и так ничего не пишет.
+ */
+export function silentInChat(ctx: BotContext): boolean {
+  const chat = ctx.chat;
+  if (!chat || !isGroup(chat.type) || ctx.isAdmin) return false;
+  return !chatEnabled(ctx.deps, chat.id) && !ctx.deps.config.NEWS_CHANNEL_IDS.includes(chat.id);
+}
+
+groupChatHandlers.on("callback_query", async (ctx, next) => {
+  if (silentInChat(ctx)) return;
+  await next();
 });
 
 // Кнопка под вопросом «Ты хочешь получать слайды …?».
@@ -268,10 +282,8 @@ groupChatHandlers.on("message", async (ctx, next) => {
       enabled = true;
     } else {
       if (!known || known.title !== title) deps.repo.upsertChatGroup(chatId, { title, present: true });
-      if (!disabledNoticed.has(chatId)) {
-        disabledNoticed.add(chatId);
-        await ctx.reply(`Болтать в этом чате меня пока не включили. Расписание — inline: «@${me.username} 12-23 завтра» или в личке.`, { reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true } }).catch(() => undefined);
-      }
+      // Выключенный чат — полная тишина (решение 190): ни подсказки «меня не
+      // включили», ни реакции. Иначе любой в чате видит, что бот жив.
       return;
     }
   }
