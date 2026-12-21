@@ -38,6 +38,7 @@ describe("выбор сервиса ИИ", () => {
     expect(webSystem("anthropic")).toBe(SYSTEM_WEB);
     expect(webSystem("anthropic")).not.toMatch(/Работаешь на модели|Claude от Anthropic/);
     expect(webSystem("anthropic")).toMatch(/не называй модель и компанию/);
+    expect(webSystem("anthropic")).not.toMatch(/мини-приложени|Telegram/);
     expect(webSystem("openai")).not.toMatch(/Claude|Anthropic/);
     expect(webSystem("openai")).toMatch(/ВИШ AI/);
   });
