@@ -223,7 +223,7 @@ function setup(opts: { answers?: Anthropic.Message[]; known?: string; slidesToke
     },
   };
   const chat = new ChatService(null, { model: "test-model", contextMessages: 30, botUsername: "vish_bot", ownerUsername: "lomen_Icarus" }, qa, client);
-  const config = { ADMIN_IDS: [99], CHAT_AI: true, CHAT_GROUP_IDS: [], CHAT_DAILY_LIMIT_PER_USER: 20, CHAT_DAILY_LIMIT_PER_CHAT: 150, CHAT_DAILY_LIMIT_GLOBAL: 400, BOT_TOKEN: "123:FAKE", OWNER_USERNAME: "lomen_Icarus", SLIDES_TOKEN: opts.slidesToken ? "x".repeat(20) : undefined } as unknown as Deps["config"];
+  const config = { ADMIN_IDS: [99], CHAT_AI: true, CHAT_GROUP_IDS: [], CHAT_DAILY_LIMIT_PER_USER: 20, CHAT_DAILY_LIMIT_PER_CHAT: 150, CHAT_DAILY_LIMIT_GLOBAL: 400, BOT_TOKEN: "123:FAKE", NEWS_CHANNEL_IDS: [], OWNER_USERNAME: "lomen_Icarus", SLIDES_TOKEN: opts.slidesToken ? "x".repeat(20) : undefined } as unknown as Deps["config"];
   const known = opts.known !== undefined ? new KnownPeople(tmpFile("known.csv", opts.known)) : null;
   const deps = { config, repo, chat, known, service: makeService(), ask: null, pending: new Map() } as unknown as Deps;
   repo.upsertChatGroup(CHAT, { title: "Чат 12-23", enabled: true });

@@ -52,6 +52,12 @@ export interface MaxBridgeOptions {
   newsChatIds: number[];
   /** Нижнее меню человека — под сообщением без своих кнопок. */
   menuFor: (user: User) => unknown;
+  /**
+   * Белый список (решение 180): пускать ли человека (uid моста). Экран меню
+   * мост рисует сам, мимо бота и его whitelistOutbox, поэтому проверяет здесь.
+   * Нет — пускать всех.
+   */
+  allows?: (uid: number) => boolean;
   /** Для тестов: подменить сеть МАКС. */
   fetch?: MaxApiOptions["fetch"];
 }
@@ -194,6 +200,8 @@ export class MaxBridge {
         chatUid = this.uid(ev.callback.user.user_id);
         const known = ev.message ? this.messages.idOf(ev.message.body.mid) : null;
         if (payload === MENU_PAYLOAD) {
+          // Не из белого списка — тишина, как у выключенного бота (решение 190).
+          if (this.opts.allows && !this.opts.allows(chatUid)) return;
           job = () => showMenu(this.out, chatUid, known, `Можно и просто написать: ${INPUT_HINT}.`);
         } else if (payload.startsWith(MENU_TEXT_PREFIX)) {
           const text = payload.slice(MENU_TEXT_PREFIX.length);
@@ -207,8 +215,10 @@ export class MaxBridge {
         const update = toTelegramUpdate(u, ++this.updateId, deps);
         chatUid = update?.message?.chat.id ?? 0;
         // /menu — в Telegram «вернуть нижнее меню»; в МАКС это экран меню.
-        if (update?.message?.text?.trim() === "/menu") job = () => showMenu(this.out, chatUid, null, `Можно и просто написать: ${INPUT_HINT}.`);
-        else if (update) job = turn(update, null);
+        if (update?.message?.text?.trim() === "/menu") {
+          if (this.opts.allows && !this.opts.allows(chatUid)) return;
+          job = () => showMenu(this.out, chatUid, null, `Можно и просто написать: ${INPUT_HINT}.`);
+        } else if (update) job = turn(update, null);
       }
     } catch (err) {
       logger.warn({ err: String(err).slice(0, 200), type: u.update_type }, "MAX update not understood");
