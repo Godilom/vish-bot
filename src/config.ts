@@ -200,6 +200,8 @@ const schema = z.object({
   /** Токен, которым сервер записи вебинаров подписывает загрузку слайдов (POST /slides). Пусто — приём выключен. */
   SLIDES_TOKEN: z.string().optional().transform((v) => (v && v.trim().length >= 16 ? v.trim() : undefined)),
   SLIDES_DIR: z.string().default("./data/slides"),
+  /** Ключ, с которым ВИШ AI забирает знания (GET /ai/knowledge, решение 192). Пусто или короче 24 символов — адрес выключен. */
+  AI_KNOWLEDGE_KEY: z.string().optional().transform((v) => (v && v.trim().length >= 24 ? v.trim() : undefined)),
   PORTAL_TLS_INSECURE: z
     .string()
     .default("0")

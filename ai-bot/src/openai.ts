@@ -9,7 +9,7 @@
  * картинки data: URL, PDF — частью type "file" (её понимают не все модели),
  * текстовый файл — обычным текстом.
  */
-import { REFUSAL_TEXT, SYSTEM, webSystem, type AiClient, type Reply } from "./claude.js";
+import { REFUSAL_TEXT, SYSTEM, webSystem, type AiClient, type KnowledgeText, type Reply } from "./claude.js";
 import type { Config } from "./config.js";
 import type { FileBlock } from "./files.js";
 import type { Turn } from "./memory.js";
@@ -60,6 +60,10 @@ export function buildChatRequest(cfg: Config, system: string, history: Turn[], q
   };
 }
 
+function withKnowledge(system: string, knowledge: string | null): string {
+  return knowledge ? `${system}\n\n${knowledge}` : system;
+}
+
 /** Ошибка сервиса с HTTP-кодом: в лог попадает только он (как status у ошибок SDK Anthropic). */
 export class ApiStatusError extends Error {
   constructor(readonly status: number) {
@@ -92,6 +96,7 @@ export class OpenAICompat implements AiClient {
   constructor(
     private readonly cfg: Config,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly knowledge: KnowledgeText = () => null,
   ) {
     this.url = `${cfg.baseUrl || OPENAI_DEFAULT_URL}/chat/completions`;
   }
@@ -112,7 +117,7 @@ export class OpenAICompat implements AiClient {
   }
 
   async reply(history: Turn[], question: string, files: FileBlock[] = []): Promise<Reply> {
-    const res = await this.post(buildChatRequest(this.cfg, SYSTEM, history, question, files, false));
+    const res = await this.post(buildChatRequest(this.cfg, withKnowledge(SYSTEM, this.knowledge()), history, question, files, false));
     const data = (await res.json()) as { choices?: { message?: { content?: unknown }; finish_reason?: string | null }[]; usage?: Usage };
     const choice = data.choices?.[0];
     return finish(contentText(choice?.message?.content), choice?.finish_reason, data.usage);
@@ -123,7 +128,7 @@ export class OpenAICompat implements AiClient {
     let reason: string | null | undefined;
     let usage: Usage | undefined;
     try {
-      const res = await this.post(buildChatRequest(this.cfg, webSystem(this.cfg.api), history, question, files, true), signal);
+      const res = await this.post(buildChatRequest(this.cfg, withKnowledge(webSystem(this.cfg.api), this.knowledge()), history, question, files, true), signal);
       if (!res.body) throw new ApiStatusError(0);
       const decoder = new TextDecoder();
       let buf = "";

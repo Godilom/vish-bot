@@ -4,9 +4,9 @@
  *    у Haiku 5.5 умолчание medium);
  *  • короткий системный промпт и несколько последних пар вместо всей переписки;
  *  • потолок max_tokens 10240: размышление считается туда же, и на большой задаче (лаба из PDF) 1024 целиком уходили на размышление — ответ был пустым;
- *  • кеш промптов не включён: у Haiku 5.5 кешируется префикс от 512 токенов, а
- *    наш промпт с короткой историей короче, и окно истории сдвигается, так что
- *    запись в кеш (×1,25) почти никогда не окупится чтением.
+ *  • кеш промптов — только для справки ВИШ (знания ВИШбота, решение 192): она
+ *    длинная и одинаковая у всех, так что запись в кеш (×1,25) окупается чтением
+ *    (×0,1). Без справки промпт короче 512 токенов, и кешировать нечего.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type { Config } from "./config.js";
@@ -18,7 +18,8 @@ export const SYSTEM = [
   "Отвечай по-русски, коротко и по делу: обычно 1–5 предложений, без вступлений и повторов вопроса.",
   "Длиннее — только если просят подробно или нужен код.",
   "Форматирование простое: без таблиц и заголовков, списки — короткие.",
-  "Расписание, новости и данные ВИШ ты не видишь; за ними — в основной бот ВИШбот.",
+  "Расписание пар, сессии и пересдач ты не видишь: на такие вопросы так и скажи и никуда не отсылай.",
+  "Не упоминай и не советуй другие боты, каналы и сервисы ВИШ.",
   "Если не знаешь — так и скажи, не выдумывай.",
 ].join("\n");
 
@@ -32,7 +33,8 @@ export const SYSTEM_WEB = [
   "Ответ показывается как Markdown: можно списки, таблицы, **жирный**, заголовки для длинных ответов.",
   "Код — в блоках ```язык, формулы — обычным текстом или в коде, без LaTeX.",
   "Помогай понять материал, а не только дать готовый ответ: объясняй ход решения.",
-  "Расписание, новости и данные ВИШ ты не видишь; за ними — в основной бот ВИШбот.",
+  "Расписание пар, сессии и пересдач ты не видишь: на такие вопросы так и скажи и никуда не отсылай.",
+  "Не упоминай и не советуй другие боты, каналы и сервисы ВИШ.",
   "Если не знаешь — так и скажи, не выдумывай.",
 ].join("\n");
 
@@ -70,11 +72,15 @@ export function buildMessages(history: Turn[], question: string, files: FileBloc
   return out;
 }
 
-export function buildRequest(cfg: Config, history: Turn[], question: string, files: FileBlock[] = [], system = SYSTEM): Anthropic.MessageCreateParamsNonStreaming {
+/** Знания ВИШбота для промпта (knowledge.ts); null — их нет. */
+export type KnowledgeText = () => string | null;
+
+export function buildRequest(cfg: Config, history: Turn[], question: string, files: FileBlock[] = [], system = SYSTEM, knowledge: string | null = null): Anthropic.MessageCreateParamsNonStreaming {
   return {
     model: cfg.model,
     max_tokens: cfg.maxTokens,
-    system,
+    // Справка ВИШ длинная и меняется редко — её кешируем: чтение кеша в 10 раз дешевле.
+    system: knowledge ? [{ type: "text", text: system }, { type: "text", text: knowledge, cache_control: { type: "ephemeral" } }] : system,
     ...(cfg.thinkingOff ? { thinking: { type: "disabled" as const } } : {}),
     output_config: { effort: cfg.effort },
     messages: buildMessages(history, question, files),
@@ -84,7 +90,10 @@ export function buildRequest(cfg: Config, history: Turn[], question: string, fil
 export class Claude implements AiClient {
   private readonly client: Anthropic;
 
-  constructor(private readonly cfg: Config) {
+  constructor(
+    private readonly cfg: Config,
+    private readonly knowledge: KnowledgeText = () => null,
+  ) {
     // Повторы SDK (429/5xx) оставлены по умолчанию — 2 попытки. Таймаут 3 минуты:
     // ответ до 10240 токенов Haiku пишет дольше минуты.
     // AI_BASE_URL — свой адрес с тем же API (прокси к Anthropic); без него — официальный.
@@ -92,7 +101,7 @@ export class Claude implements AiClient {
   }
 
   async reply(history: Turn[], question: string, files: FileBlock[] = []): Promise<Reply> {
-    const msg = await this.client.messages.create(buildRequest(this.cfg, history, question, files));
+    const msg = await this.client.messages.create(buildRequest(this.cfg, history, question, files, SYSTEM, this.knowledge()));
     const inputTokens = msg.usage.input_tokens + (msg.usage.cache_read_input_tokens ?? 0) + (msg.usage.cache_creation_input_tokens ?? 0);
     const outputTokens = msg.usage.output_tokens;
     if (msg.stop_reason === "refusal") return { text: REFUSAL_TEXT, inputTokens, outputTokens, cut: false, refused: true };
@@ -111,7 +120,7 @@ export class Claude implements AiClient {
    * только уже написанные токены, они и попадают в счётчик.
    */
   async stream(history: Turn[], question: string, files: FileBlock[], onText: (delta: string) => void, signal?: AbortSignal): Promise<Reply> {
-    const s = this.client.messages.stream(buildRequest(this.cfg, history, question, files, SYSTEM_WEB), signal ? { signal } : undefined);
+    const s = this.client.messages.stream(buildRequest(this.cfg, history, question, files, SYSTEM_WEB, this.knowledge()), signal ? { signal } : undefined);
     let text = "";
     s.on("text", (delta) => {
       text += delta;

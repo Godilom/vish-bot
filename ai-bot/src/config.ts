@@ -53,6 +53,14 @@ export interface Config {
   allowedIds: Set<number>;
   /** Админам лимит не мешает, им доступна /usage. */
   adminIds: Set<number>;
+  /** Знания ВИШбота (решение 192): адрес GET /ai/knowledge. Пусто — без знаний. */
+  knowledgeUrl: string;
+  /** Ключ к нему (тот же AI_KNOWLEDGE_KEY, что в .env ВИШбота). */
+  knowledgeKey: string;
+  /** Где лежит последняя удачная копия знаний. */
+  knowledgeFile: string;
+  /** Как часто обновлять знания, в минутах. */
+  knowledgeEveryMin: number;
   /** Мини-приложение: публичный HTTPS-адрес (кнопка в боте). Пусто — кнопки нет. */
   webUrl: string;
   /** Порт веб-сервера мини-приложения; 0 — сервер не запускается. */
@@ -146,7 +154,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     photoMaxPx: int(env, "AI_PHOTO_MAX_PX", 1280, 200, 2576),
     allowedIds: ids(env.AI_ALLOWED_IDS),
     adminIds: ids(env.AI_ADMIN_IDS),
+    ...knowledgeConfig(env),
     ...webConfig(env),
+  };
+}
+
+/** Знания ВИШбота: адрес и ключ задаются вместе, иначе понятная ошибка при старте. */
+function knowledgeConfig(env: NodeJS.ProcessEnv): Pick<Config, "knowledgeUrl" | "knowledgeKey" | "knowledgeFile" | "knowledgeEveryMin"> {
+  const knowledgeUrl = env.AI_KNOWLEDGE_URL?.trim() ?? "";
+  const knowledgeKey = env.AI_KNOWLEDGE_KEY?.trim() ?? "";
+  if (knowledgeUrl && !/^https?:\/\/\S+$/.test(knowledgeUrl)) throw new Error(`AI_KNOWLEDGE_URL: нужен адрес вида https://…/ai/knowledge, сейчас «${knowledgeUrl}»`);
+  if (knowledgeUrl && knowledgeKey.length < 24) throw new Error("AI_KNOWLEDGE_KEY: нужен тот же ключ, что в .env ВИШбота, от 24 символов");
+  return {
+    knowledgeUrl,
+    knowledgeKey,
+    knowledgeFile: env.AI_KNOWLEDGE_FILE?.trim() || path.resolve(process.cwd(), "knowledge.json"),
+    knowledgeEveryMin: int(env, "AI_KNOWLEDGE_EVERY_MIN", 10, 1, 24 * 60),
   };
 }
 

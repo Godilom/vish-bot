@@ -5,6 +5,7 @@
  */
 import { Bot, InlineKeyboard, type Context } from "grammy";
 import { createAi } from "./ai.js";
+import { Knowledge } from "./knowledge.js";
 import { costUsd } from "./claude.js";
 import { loadConfig, loadDotEnv } from "./config.js";
 import { classify, documentToBlock, downloadTelegramFile, fileLabel, imageBlock, pickPhoto, UNSUPPORTED_TEXT, type FileBlock } from "./files.js";
@@ -14,6 +15,11 @@ import { replyText, splitForTelegram } from "./text.js";
 import { startWebServer } from "./web/server.js";
 import { ChatStore } from "./web/store.js";
 
+/** Строка /usage про знания ВИШбота: дошли ли и сколько их. */
+function knowledgeLine(s: { teachers: number; qa: number; updatedAt: string | null }): string {
+  return s.updatedAt ? `\nЗнания ВИШбота: ${s.teachers} преп., ${s.qa} ответов (от ${s.updatedAt.slice(0, 16).replace("T", " ")} UTC)` : "\nЗнания ВИШбота: ещё не получены";
+}
+
 function log(event: string, data: Record<string, number | string | boolean> = {}): void {
   console.log(JSON.stringify({ t: new Date().toISOString(), event, ...data }));
 }
@@ -21,7 +27,10 @@ function log(event: string, data: Record<string, number | string | boolean> = {}
 async function main(): Promise<void> {
   loadDotEnv();
   const cfg = loadConfig();
-  const claude = createAi(cfg);
+  // Знания ВИШбота (решение 192): преподаватели и база «вопрос → ответ», без расписания.
+  const knowledge = cfg.knowledgeUrl ? new Knowledge({ url: cfg.knowledgeUrl, key: cfg.knowledgeKey, file: cfg.knowledgeFile, everyMs: cfg.knowledgeEveryMin * 60_000, log }) : null;
+  knowledge?.start();
+  const claude = createAi(cfg, () => knowledge?.text() ?? null);
   const history = new History(cfg.historyTurns, cfg.historyTtlMin * 60_000);
   const usage = new Usage(cfg.dailyLimit, Date.now, { dailyFileLimit: cfg.dailyFileLimit, dailyGlobalLimit: cfg.dailyGlobalLimit, file: cfg.usageFile });
   const bot = new Bot(cfg.botToken);
@@ -53,7 +62,8 @@ async function main(): Promise<void> {
       `Сегодня (${u.day}): ${u.requests} ответов, ${u.users} чел.${u.globalLimit ? ` Общий потолок: ${u.globalLimit}.` : ""}\n` +
         `Токены: вход ${u.inputTokens}, выход ${u.outputTokens}` +
         // Цена посчитана по тарифу Haiku 5.5: для другой модели или сервиса она неверна.
-        (cfg.api === "anthropic" && cfg.model === "claude-haiku-5-5" ? `\n≈ $${costUsd(u.inputTokens, u.outputTokens).toFixed(4)}` : ""),
+        (cfg.api === "anthropic" && cfg.model === "claude-haiku-5-5" ? `\n≈ $${costUsd(u.inputTokens, u.outputTokens).toFixed(4)}` : "") +
+        (knowledge ? knowledgeLine(knowledge.stats()) : ""),
     );
   });
 
@@ -180,7 +190,7 @@ async function main(): Promise<void> {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 
-  log("start", { api: cfg.api, customUrl: Boolean(cfg.baseUrl), model: cfg.model, effort: cfg.effort, thinking: cfg.thinkingOff ? "off" : "adaptive", maxTokens: cfg.maxTokens, history: cfg.historyTurns, files: cfg.dailyFileLimit });
+  log("start", { api: cfg.api, customUrl: Boolean(cfg.baseUrl), knowledge: Boolean(cfg.knowledgeUrl), model: cfg.model, effort: cfg.effort, thinking: cfg.thinkingOff ? "off" : "adaptive", maxTokens: cfg.maxTokens, history: cfg.historyTurns, files: cfg.dailyFileLimit });
   await bot.start({ allowed_updates: ["message"], drop_pending_updates: true });
 }
 
