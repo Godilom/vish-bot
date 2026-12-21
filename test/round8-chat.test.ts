@@ -134,7 +134,7 @@ function setup(opts: { qa?: string; enabled?: boolean; answers?: string[] } = {}
     },
   };
   const chat = new ChatService(null, { model: "test-model", contextMessages: 30, botUsername: "vish_bot" }, qa, client);
-  const config = { ADMIN_IDS: [99], CHAT_AI: true, CHAT_GROUP_IDS: [], CHAT_DAILY_LIMIT_PER_USER: 20, CHAT_DAILY_LIMIT_PER_CHAT: 150, CHAT_DAILY_LIMIT_GLOBAL: 400, BOT_TOKEN: "123:FAKE" } as unknown as Deps["config"];
+  const config = { ADMIN_IDS: [99], CHAT_AI: true, CHAT_GROUP_IDS: [], CHAT_DAILY_LIMIT_PER_USER: 20, CHAT_DAILY_LIMIT_PER_CHAT: 150, CHAT_DAILY_LIMIT_GLOBAL: 400, BOT_TOKEN: "123:FAKE", NEWS_CHANNEL_IDS: [] } as unknown as Deps["config"];
   const deps = { config, repo, chat, pending: new Map() } as unknown as Deps;
   if (opts.enabled !== false) repo.upsertChatGroup(CHAT, { title: "ВИШ-12-23", enabled: true });
   // Днём: ночью бот сначала сонно ворчит, и тесты зависели бы от часов.
@@ -215,11 +215,10 @@ describe("болталка в группе", () => {
     expect(last).toContain("Аня пишет тебе: «сосал?»");
   });
 
-  it("чат не включён: одна подсказка, модель не зовётся; админ бота включает чат одним обращением", async () => {
+  it("чат не включён: полная тишина, модель не зовётся; админ бота включает чат одним обращением", async () => {
     const { deps, repo, requests } = setup({ enabled: false });
-    const first = await send(deps, groupText("привет"));
-    expect(first.find((s) => s.method === "sendMessage")!.payload.text).toMatch(/пока не включили/);
-    expect((await send(deps, groupText("алло"))).filter((s) => s.method === "sendMessage")).toHaveLength(0);
+    expect(await send(deps, groupText("привет"))).toEqual([]);
+    expect(await send(deps, groupText("алло", { replyToBot: true, mention: false }))).toEqual([]);
     expect(requests).toHaveLength(0);
     expect(repo.chatGroup(CHAT)).toMatchObject({ enabled: false, title: "ВИШ-12-23" });
     await send(deps, groupText("я админ", { userId: 99 }), 99);

@@ -15,6 +15,7 @@ import type { BotContext, Deps } from "./context.js";
 import { clearPending, takePending } from "./context.js";
 import { openHome, santaHandlers, stopSantaInput } from "./santa.js";
 import { logger } from "../logger.js";
+import { whitelistGate, whitelistOutbox } from "./whitelist.js";
 
 /** Команды Санты для админа — те же, что в ВИШ боте, кроме /santa_menu (это меню ВИШ бота). */
 export const SANTA_ADMIN_COMMANDS = [
@@ -28,6 +29,9 @@ export const SANTA_ADMIN_COMMANDS = [
 export function createSantaBot(deps: Deps, token: string): Bot<BotContext> {
   const bot = new Bot<BotContext>(token);
   bot.api.config.use(autoRetry({ maxRetryAttempts: 3, maxDelaySeconds: 30 }));
+  // Белый список ВИШ бота действует и здесь: не из списка — Санта молчит и сам
+  // ничего не присылает (ни на нажатие, ни уведомлением жеребьёвки).
+  bot.api.config.use(whitelistOutbox(deps.repo, deps.config));
 
   bot.use(async (ctx, next) => {
     ctx.deps = deps;
@@ -41,6 +45,7 @@ export function createSantaBot(deps: Deps, token: string): Bot<BotContext> {
     ctx.isAdmin = deps.config.ADMIN_IDS.includes(from.id);
     await next();
   });
+  bot.use(whitelistGate);
 
   // Команда посреди ввода ФИО или пожеланий — человек передумал: ожидание снимаем.
   bot.on("message:text", async (ctx, next) => {

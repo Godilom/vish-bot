@@ -29,6 +29,7 @@ import { buildIcs, icsUid, lessonDetails } from "../schedule/ics.js";
 import { todayMsk } from "../time.js";
 import { logger } from "../logger.js";
 import { CalError } from "./errors.js";
+import { wlAllows } from "../bot/whitelist.js";
 import { GoogleCalendarClient, type GoogleEvent } from "./google.js";
 import { YandexCalendarClient } from "./yandex.js";
 import { seal, tokenKey, unseal } from "./secret.js";
@@ -257,6 +258,8 @@ export class CalendarPush {
         for (const provider of this.providers.keys()) {
           for (const link of this.deps.repo.calLinks(provider, "ok")) {
             if (budget <= 0) break;
+            // Белый список: не из него — календарь не трогаем (ни новых пар, ни изменений).
+            if (!wlAllows(this.deps.repo, this.deps.config, link.userId)) continue;
             budget -= await this.syncUser(link, Math.min(OPS_PER_USER, budget)).catch((err: unknown) => {
               logger.warn({ userId: link.userId, provider, err: err instanceof CalError ? err.reason : String(err).slice(0, 120) }, "calendar sync failed");
               return 0;

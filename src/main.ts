@@ -42,6 +42,7 @@ import { vbAppUrl, vbHostOf } from "./http/publicUrl.js";
 import { vbIsOpen, vbOpenKeyboard } from "./bot/handlers/vishbank.js";
 import { menuFor } from "./bot/keyboards.js";
 import { CalendarPush } from "./calendar/push.js";
+import { wlAllows } from "./bot/whitelist.js";
 
 async function main(): Promise<void> {
   loadDotEnv();
@@ -141,7 +142,7 @@ async function main(): Promise<void> {
 
   // Тот же бот в мессенджере МАКС: люди оттуда для бота — те же пользователи (src/max/).
   const max = config.MAX_BOT_TOKEN
-    ? new MaxBridge({ token: config.MAX_BOT_TOKEN, proxyUrl: config.HTTPS_PROXY, repo, botToken: config.BOT_TOKEN, newsChatIds: config.NEWS_CHANNEL_IDS, menuFor })
+    ? new MaxBridge({ token: config.MAX_BOT_TOKEN, proxyUrl: config.HTTPS_PROXY, repo, botToken: config.BOT_TOKEN, newsChatIds: config.NEWS_CHANNEL_IDS, menuFor, allows: (uid) => wlAllows(repo, config, uid) })
     : null;
   if (!max) logger.info("MAX bridge disabled: MAX_BOT_TOKEN not set");
   // ВИШБанк (решение 164): кошелёк премии «ВИШенка», мини-приложение в Telegram и МАКС.
@@ -255,6 +256,7 @@ async function main(): Promise<void> {
             return w ? { fio: w.person.name, byId: w.byId, ids: known.idsOf(w.person) } : null;
           },
           maxBotToken: config.MAX_BOT_TOKEN,
+          allows: (uid) => wlAllows(repo, config, uid),
           // Слайды приходят с отдельного сервера записи; рассылку делает бот.
           onSlides: (deck) => void notifier.sendSlideDeck(deck).catch((err: unknown) => logger.warn({ err: String(err) }, "рассылка слайдов не удалась")),
           // Отчёт записывалки: карточки заявок админу, вести студентам, потеря доступа слота.

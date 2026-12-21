@@ -28,7 +28,7 @@ import { todayMsk } from "../time.js";
 import { menuRefresher } from "./menuRefresh.js";
 import { teacherModeHandlers } from "./teacherMode.js";
 import { subjectHandlers } from "./handlers/subjects.js";
-import { groupChatHandlers } from "./handlers/groupChat.js";
+import { groupChatHandlers, silentInChat } from "./handlers/groupChat.js";
 import { chatAdminHandlers } from "./handlers/chatAdmin.js";
 import { chatSubsHandlers } from "./handlers/chatSubs.js";
 import { recSlotsHandlers } from "./handlers/recSlots.js";
@@ -110,7 +110,8 @@ export function createBot(deps: Deps): Bot<BotContext> {
       // чужим ботам: отвечаем только на адресованные ему (/cmd@бот), а голые —
       // лишь когда их присылает сам Telegram, то есть в privacy mode.
       const mine = cmd ? (cmd.includes("@") ? cmd.toLowerCase().endsWith(`@${uname.toLowerCase()}`) : !ctx.me.can_read_all_group_messages) : false;
-      if (mine) {
+      // В выключенном чате бот молчит и на команды (решение 190).
+      if (mine && !silentInChat(ctx)) {
         // Про inline пишем только когда он реально включён в BotFather.
         const hint = deps.inline ? `\n\nВ этом чате работает inline: набери <code>@${uname} 12-23 завтра</code> и выбери подсказку — расписание вставится сообщением.` : "";
         await ctx.reply(`Я работаю в личных сообщениях: напиши мне напрямую @${uname}.${hint}`, { parse_mode: "HTML" });

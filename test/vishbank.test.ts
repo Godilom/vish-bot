@@ -1043,3 +1043,25 @@ describe("ВИШБанк: QR карты (решение 175)", () => {
     expect(bank.scan({ uid: 601 }, q.token)).toMatchObject({ mode: "view" });
   });
 });
+
+describe("ВИШБанк: белый список (решение 180)", () => {
+  it("не из списка — 403, из списка — как обычно", async () => {
+    const { bank, repo, user } = setup({ now: undefined });
+    user(42, "виш-12-25");
+    user(43, "виш-12-25");
+    let allowed = [43];
+    const service = { groups: () => GROUPS } as unknown as ScheduleService;
+    const server = createHttpServer({ repo, service, port: 0, host: "127.0.0.1", botToken: TG, vishbank: bank, allows: (u) => allowed.includes(u) });
+    try {
+      await new Promise<void>((resolve) => server.once("listening", resolve));
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const call = (u: number) => fetch(`${base}/vb/api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ initData: sign(TG, u, Date.now()), platform: "tg", op: "state" }) });
+      expect((await call(42)).status).toBe(403);
+      expect((await call(43)).status).toBe(200);
+      allowed = [42, 43];
+      expect((await call(42)).status).toBe(200);
+    } finally {
+      server.close();
+    }
+  });
+});

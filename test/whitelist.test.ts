@@ -11,7 +11,7 @@ import { loadConfig } from "../src/config.js";
 import { createBot } from "../src/bot/index.js";
 import { MaxBridge } from "../src/max/bridge.js";
 import { menuFor } from "../src/bot/keyboards.js";
-import { whitelistOutbox, wlList as techList, wlOn as techOn } from "../src/bot/whitelist.js";
+import { whitelistOutbox, wlAllows, wlList as techList, wlOn as techOn } from "../src/bot/whitelist.js";
 import type { Deps, PendingState } from "../src/bot/context.js";
 import type { MaxUpdate } from "../src/max/api.js";
 
@@ -68,7 +68,7 @@ describe("белый список в Telegram", () => {
     expect(techOn(repo)).toBe(true);
   });
 
-  it("чужой: на /start, текст и команды — тишина; кнопка гаснет без всплывашки", async () => {
+  it("чужой: на /start, текст, команды и кнопку — тишина, даже без ответа на нажатие", async () => {
     const { bot, calls } = setup();
     await bot.handleUpdate(text("/whitelist on"));
     calls.length = 0;
@@ -77,18 +77,18 @@ describe("белый список в Telegram", () => {
     await bot.handleUpdate(text("/today", 7));
     expect(calls.filter((c) => c.payload.chat_id === 7)).toEqual([]);
     await bot.handleUpdate(press("d:2026-10-21", 7));
-    const answers = calls.filter((c) => c.method === "answerCallbackQuery");
-    expect(answers).toHaveLength(1);
-    expect(answers[0]!.payload.text).toBeUndefined();
-    expect(calls.filter((c) => c.method !== "answerCallbackQuery")).toEqual([]);
+    // Мгновенный пустой ответ выдал бы, что бот жив: кнопка гаснет сама, как у выключенного.
+    expect(calls).toEqual([]);
   });
 
-  it("/my работает у всех; список по id и @нику; админ и список — как обычно", async () => {
+  it("/my чужому тоже молчит, но человека запоминает; список по id и @нику; админ и список — как обычно", async () => {
     const { repo, bot, calls } = setup();
     await bot.handleUpdate(text("/whitelist on"));
     await bot.handleUpdate(text("/my", 7));
-    expect(texts(calls, 7)[0]).toContain("Твой id в Telegram: <code>7</code>");
+    await bot.handleUpdate(text("/myid", 7));
+    expect(calls.filter((c) => c.payload.chat_id === 7)).toEqual([]);
     await bot.handleUpdate(text("/my", 8, "tester"));
+    expect(repo.getUser(8)?.username).toBe("tester");
     await bot.handleUpdate(text("/whitelist add 7"));
     await bot.handleUpdate(text("/whitelist add @tester"));
     expect(techList(repo)).toEqual([7, 8]);
@@ -151,14 +151,12 @@ describe("белый список: переход с техработ и нов�
     expect(techList(repo)).toEqual([8]);
   });
 
-  it("inline-запрос чужого — пустой ответ, своего — как обычно", async () => {
+  it("inline-запрос чужого — без ответа совсем, своего — как обычно", async () => {
     const { bot, calls } = setup();
     await bot.handleUpdate(text("/whitelist on"));
     calls.length = 0;
     await bot.handleUpdate({ update_id: uid++, inline_query: { id: "q", from: from(7), query: "12-23", offset: "" } });
-    const ans = calls.filter((c) => c.method === "answerInlineQuery");
-    expect(ans).toHaveLength(1);
-    expect(ans[0]!.payload.results).toEqual([]);
+    expect(calls.filter((c) => c.method === "answerInlineQuery")).toEqual([]);
   });
 });
 
@@ -215,7 +213,7 @@ describe("белый список в МАКС", () => {
       return json({ success: true });
     }) as never;
     const config = loadConfig({ BOT_TOKEN: `123456:${"x".repeat(30)}`, ADMIN_IDS: "42", MAX_ADMIN_IDS: "5" } as NodeJS.ProcessEnv);
-    const max = new MaxBridge({ token: "max-token", repo, botToken: config.BOT_TOKEN, newsChatIds: [], menuFor, fetch: fakeFetch });
+    const max = new MaxBridge({ token: "max-token", repo, botToken: config.BOT_TOKEN, newsChatIds: [], menuFor, fetch: fakeFetch, allows: (u) => wlAllows(repo, config, u) });
     const deps = { config, repo, service: { group: () => null, groups: () => [], materialize: () => [], intakes: () => [], stream: () => [] }, renderer: null, ask: null, teachers: null, webinars: null, students: null, known: null, news: null, http: null, inline: false, botUsername: "vish_bot", pending: new Map(), startedAt: new Date(), max } as unknown as Deps;
     const bot = createBot(deps);
     bot.botInfo = ME;
@@ -239,12 +237,14 @@ describe("белый список в МАКС", () => {
     await max.handle(bot, fromMax("/help", 77));
     expect(posts.some((p) => p.startsWith("77:"))).toBe(true);
   });
-  it("МАКС: чужому /my отвечает, рассылку не шлёт; из списка — шлёт; админу — шлёт", async () => {
+  it("МАКС: чужому ни /my, ни /menu, ни рассылки; из списка — шлёт; админу — шлёт", async () => {
     const { max, bot, posts } = maxSetup();
     await max.handle(bot, fromMax("/whitelist on"));
+    await max.handle(bot, fromMax("/start", 77));
     posts.length = 0;
     await max.handle(bot, fromMax("/my", 77));
-    expect(posts.some((p) => p.startsWith("77:"))).toBe(true);
+    await max.handle(bot, fromMax("/menu", 77));
+    expect(posts).toEqual([]);
     posts.length = 0;
     await bot.api.sendMessage(max.uid(77), "Изменение в расписании");
     expect(posts).toEqual([]);

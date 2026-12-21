@@ -12,12 +12,14 @@ import { logger } from "../logger.js";
  * Telegram и в МАКС (МАКС приходит через тот же мост, см. src/max/bridge.ts).
  * Люди из списка — обычные пользователи, прав админа список не даёт.
  *
- * Остальным бот не отвечает ничем: ни на сообщение, ни на команду (и /start),
- * ни на inline-запрос (пустой ответ), ни на накопленное за время простоя.
- * Нажатие кнопки гасим пустым ответом, без всплывашки, — иначе у человека
- * крутится кнопка. И сам ничего не присылает: рассылки, изменения и
- * напоминания к ним не уходят (whitelistOutbox). /my работает у всех: по нему
- * человек узнаёт id для списка.
+ * Остальным бот не отвечает ничем и выглядит выключенным (решение 190): ни на
+ * сообщение, ни на команду (и /start, и /my), ни на inline-запрос, ни на
+ * нажатие кнопки — у человека всё крутится и гаснет само, как у бота, который
+ * не работает. Пустой ответ на inline или кнопку приходит мгновенно и выдаёт,
+ * что бот жив, поэтому не отвечаем совсем. И сам ничего не присылает:
+ * рассылки, изменения и напоминания к ним не уходят (whitelistOutbox).
+ * Добавить человека админ может по @нику или по id из /users: бот запоминает
+ * каждого, кто ему написал, даже если не ответил.
  *
  * Группы и каналы-источники новостей список не трогает.
  *
@@ -27,8 +29,6 @@ import { logger } from "../logger.js";
  */
 const ON_KEY = "techtime:on";
 const LIST_KEY = "techtime:list";
-/** Команды, которые работают у всех и при включённом списке. */
-const OPEN_COMMANDS = new Set(["/my", "/myid"]);
 
 export function wlOn(repo: Repo): boolean {
   return repo.getMeta(ON_KEY) === "1";
@@ -57,45 +57,31 @@ export function adminUid(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "MAX_ADM
 }
 
 /**
- * Чатам, которым сейчас отвечаем на /my, хотя их нет в списке: ответ должен
- * пройти мимо whitelistOutbox. Живёт ровно на время обработки апдейта.
+ * Пускать ли этого человека (uid; у людей из МАКС — uid моста) хоть куда-то:
+ * список выключен, он админ или в списке. Этим же проверяют входы мимо
+ * Telegram — ВИШБанк, форму записи, ленту календаря, запись в Google/Яндекс.
  */
-const answering = new Map<number, number>();
+export function wlAllows(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "MAX_ADMIN_IDS">, uid: number): boolean {
+  return !wlOn(repo) || adminUid(repo, config, uid) || wlList(repo).includes(uid);
+}
 
 /** Пропустить ли этот апдейт при включённом списке. */
-function allowed(ctx: BotContext): "yes" | "open" | "no" {
-  if (ctx.isAdmin) return "yes";
+function allowed(ctx: BotContext): boolean {
+  if (ctx.isAdmin) return true;
   const from = ctx.from;
-  if (!from) return "yes";
-  if (wlList(ctx.deps.repo).includes(from.id)) return "yes";
-  const cmd = ctx.msg?.text?.startsWith("/") ? ctx.msg.text.split(/[\s@]/)[0]!.toLowerCase() : null;
-  return cmd && OPEN_COMMANDS.has(cmd) ? "open" : "no";
+  if (!from) return true;
+  return wlList(ctx.deps.repo).includes(from.id);
 }
 
 export const whitelistGate = new Composer<BotContext>();
 
 whitelistGate.use(async (ctx, next) => {
-  // Личка и inline-запросы; группы и каналы живут как раньше.
+  // Личка, inline-запросы и кнопки под inline-сообщениями (у них нет чата);
+  // группы живут по своим правилам (groupChat.ts: в выключенном чате бот молчит).
   const privateChat = ctx.chat?.type === "private";
-  const personal = (privateChat && !!(ctx.message || ctx.editedMessage || ctx.callbackQuery)) || !!ctx.inlineQuery;
-  if (!personal || !wlOn(ctx.deps.repo)) return next();
-  const verdict = allowed(ctx);
-  if (verdict === "yes") return next();
-  if (verdict === "open") {
-    const chatId = ctx.chat!.id;
-    answering.set(chatId, (answering.get(chatId) ?? 0) + 1);
-    try {
-      return await next();
-    } finally {
-      const n = (answering.get(chatId) ?? 1) - 1;
-      if (n > 0) answering.set(chatId, n);
-      else answering.delete(chatId);
-    }
-  }
-  // Тишина. На кнопку — пустой ответ (без текста), чтобы она не крутилась; старое нажатие Telegram не примет — не страшно.
-  if (ctx.callbackQuery) await ctx.answerCallbackQuery().catch(() => undefined);
-  // На inline — пустой список, иначе у человека висит «загрузка».
-  if (ctx.inlineQuery) await ctx.answerInlineQuery([], { cache_time: 0, is_personal: true }).catch(() => undefined);
+  const personal = (privateChat && !!(ctx.message || ctx.editedMessage || ctx.callbackQuery)) || !!ctx.inlineQuery || (!!ctx.callbackQuery && !ctx.chat);
+  if (!personal || !wlOn(ctx.deps.repo) || allowed(ctx)) return next();
+  // Тишина, как у выключенного бота: ни ответа на кнопку, ни пустого списка на inline.
 });
 
 /** Вызовы API, которые что-то показывают человеку в его чате. */
@@ -113,8 +99,8 @@ const ARRAY_RESULT = new Set(["sendMediaGroup", "copyMessages", "forwardMessages
 export function whitelistOutbox(repo: Repo, config: Pick<Config, "ADMIN_IDS" | "MAX_ADMIN_IDS">): Transformer {
   return async (prev, method, payload, signal) => {
     const chatId = (payload as { chat_id?: unknown } | undefined)?.chat_id;
-    if (typeof chatId !== "number" || chatId <= 0 || !DELIVERY.test(method) || answering.has(chatId) || !wlOn(repo)) return prev(method, payload, signal);
-    if (adminUid(repo, config, chatId) || wlList(repo).includes(chatId)) return prev(method, payload, signal);
+    if (typeof chatId !== "number" || chatId <= 0 || !DELIVERY.test(method) || !wlOn(repo)) return prev(method, payload, signal);
+    if (wlAllows(repo, config, chatId)) return prev(method, payload, signal);
     logger.debug({ method }, "белый список: не отправлено");
     const result = ARRAY_RESULT.has(method) ? [] : method.startsWith("send") || method === "forwardMessage" ? { message_id: 0, date: Math.floor(Date.now() / 1000), chat: { id: chatId, type: "private" } } : method === "copyMessage" ? { message_id: 0 } : true;
     return { ok: true, result } as never;
@@ -145,7 +131,7 @@ function statusText(repo: Repo): string {
     "<code>/whitelist add 123456789</code> — добавить по id в Telegram (или <code>@ник</code>), можно несколько через пробел",
     "<code>/whitelist add 123456789 макс</code> — по id в МАКС",
     "<code>/whitelist del 123456789 [макс]</code> — убрать",
-    "Свой id человек узнаёт командой /my (она работает у всех).",
+    "Чужим бот не отвечает ничем, даже на /my. id того, кто уже писал боту, — в /users.",
   ].join("\n");
 }
 
@@ -205,7 +191,7 @@ adminOnly.command(["whitelist", "techtime"], async (ctx) => {
       if (gone.length < found.length) lines.push("Кого-то из названных в списке и не было.");
     }
     if (missing.length) {
-      const why = max ? "ещё не писали боту в МАКС: пусть напишут /my, потом повтори" : "не узнал: нужен id числом из /my или @ник того, кто уже писал боту";
+      const why = max ? "ещё не писали боту в МАКС: пусть напишут боту что угодно, потом повтори (id в МАКС — в /users)" : "не узнал: нужен id числом (у тех, кто писал боту, он есть в /users) или @ник того, кто уже писал боту";
       lines.push(`${missing.map((m) => esc(m)).join(", ")} — ${why}.`);
     }
     return void (await ctx.reply(lines.join("\n\n"), { parse_mode: "HTML" }));

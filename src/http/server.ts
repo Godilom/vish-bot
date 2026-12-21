@@ -70,6 +70,8 @@ export interface HttpDeps {
   vbWhoIs?: VbAuthDeps["whoIs"];
   /** Токен бота МАКС — проверка подписи мини-приложения, открытого в МАКС. */
   maxBotToken?: string;
+  /** Белый список (решение 180): пускать ли человека по его uid. Нет — пускать всех. */
+  allows?: (uid: number) => boolean;
 }
 
 /** Имя, по которому пришёл запрос: X-Forwarded-Host от прокси, иначе Host; без порта, строчными. */
@@ -191,6 +193,8 @@ export function createHttpServer(deps: HttpDeps): Server {
     // A user who blocked the bot in Telegram still keeps their calendar subscription.
     const user = deps.repo.userByCalToken(token);
     if (!user) return groupFeed(token) ?? notFound("not found");
+    // Не из белого списка — как будто ссылки нет: ни новых пар, ни изменений.
+    if (deps.allows && !deps.allows(user.id)) return notFound("not found");
     const group = user.groupKey ? deps.service.group(user.groupKey) : null;
     if (!group) return notFound("group not chosen");
     // Пары уже пишутся в Google (Яндекс) напрямую — старая подписка в том же
@@ -384,6 +388,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       // таблица лимитов росла бы, пока бот не упадёт по памяти.
       const check = verifyInitData(String(body.initData ?? ""), deps.botToken);
       if (!check.ok || !check.user) return reply(401, { error: "подпись не подтвердилась" });
+      if (deps.allows && !deps.allows(check.user.id)) return reply(403, { error: "нет доступа" });
       if (!tmaRateOk(check.user.id)) return reply(429, { error: "слишком часто, подожди минуту" });
       const tdeps = { repo: deps.repo, groups: () => deps.service.groups(), botToken: deps.botToken };
       const r = kind === "context" ? tmaContext(tdeps, String(body.initData ?? "")) : tmaSubmit(tdeps, body);
@@ -412,6 +417,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       const auth = { tgToken: deps.botToken, maxToken: deps.maxBotToken, maxUid: (id: number) => deps.repo.knownMaxUid(id), whoIs: deps.vbWhoIs, isAnon: (uid: number) => deps.repo.getUser(uid)?.anon ?? false };
       const a = authVb(auth, String(body.initData ?? ""), String(body.platform ?? "tg"));
       if (!a.ok) return reply(a.status, { error: a.error });
+      if (deps.allows && !deps.allows(a.uid)) return reply(403, { error: "Нет доступа." });
       const now = Date.now();
       const hits = (vbHits.get(a.uid) ?? []).filter((t) => now - t < 60_000);
       hits.push(now);
