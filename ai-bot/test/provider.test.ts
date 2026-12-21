@@ -34,8 +34,10 @@ describe("выбор сервиса ИИ", () => {
     expect(() => loadConfig({ ...base, AI_API: "gemini" })).toThrow(/AI_API/);
     expect(() => loadConfig({ ...base, AI_BASE_URL: "llm.example # прокси" })).toThrow(/AI_BASE_URL/);
   });
-  it("промпт приложения для чужого сервиса не говорит про Claude", () => {
+  it("промпт приложения не называет модель и компанию ни для какого сервиса", () => {
     expect(webSystem("anthropic")).toBe(SYSTEM_WEB);
+    expect(webSystem("anthropic")).not.toMatch(/Работаешь на модели|Claude от Anthropic/);
+    expect(webSystem("anthropic")).toMatch(/не называй модель и компанию/);
     expect(webSystem("openai")).not.toMatch(/Claude|Anthropic/);
     expect(webSystem("openai")).toMatch(/ВИШ AI/);
   });
