@@ -34,3 +34,4 @@ usage.json
 usage.json.tmp
 # ВИШ AI: чаты мини-приложения — только на сервере
 web-chats.db*
+knowledge.json

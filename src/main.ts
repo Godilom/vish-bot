@@ -20,6 +20,7 @@ import { WebinarService } from "./portal/webinars.js";
 import { NewsScanner } from "./news/scanner.js";
 import type { Deps } from "./bot/context.js";
 import { createHttpServer } from "./http/server.js";
+import { buildAiKnowledge } from "./ai/knowledge.js";
 import { PUBLIC_URL_CHECK_MS, PublicUrl } from "./http/publicUrl.js";
 import { StudentDirectory } from "./students/directory.js";
 import { findGroup } from "./schedule/groups.js";
@@ -129,6 +130,8 @@ async function main(): Promise<void> {
     config.CHAT_AI && chatKey
       ? new ChatService(chatKey, { model: config.CHAT_AI_MODEL ?? config.AI_MODEL, contextMessages: config.CHAT_CONTEXT_MESSAGES, botUsername: null, ownerUsername: config.OWNER_USERNAME }, new QaBase(config.CHAT_QA_DB))
       : null;
+  // База «вопрос → ответ» для ВИШ AI: та же, что у болталки, даже если болталка выключена.
+  const knowledgeQa = chat?.qa ?? new QaBase(config.CHAT_QA_DB);
   if (config.CHAT_AI && !chatKey) logger.warn("болталка в группах выключена: нет ни CHAT_ANTHROPIC_API_KEY, ни ANTHROPIC_API_KEY");
   else if (chat) {
     // Ответы, добавленные через /reply_add в первой версии, переезжают в сценарий.
@@ -257,6 +260,13 @@ async function main(): Promise<void> {
           },
           maxBotToken: config.MAX_BOT_TOKEN,
           allows: (uid) => wlAllows(repo, config, uid),
+          // Знания для ВИШ AI (решение 192): преподаватели и база «вопрос → ответ», без расписания.
+          aiKnowledge: config.AI_KNOWLEDGE_KEY
+            ? {
+                key: config.AI_KNOWLEDGE_KEY,
+                build: async () => buildAiKnowledge({ webinarTeachers: webinars.teachers(), directory: teachers ? await teachers.directory() : [], qa: knowledgeQa.entries() }),
+              }
+            : undefined,
           // Слайды приходят с отдельного сервера записи; рассылку делает бот.
           onSlides: (deck) => void notifier.sendSlideDeck(deck).catch((err: unknown) => logger.warn({ err: String(err) }, "рассылка слайдов не удалась")),
           // Отчёт записывалки: карточки заявок админу, вести студентам, потеря доступа слота.

@@ -24,6 +24,7 @@ import { vbApi } from "../vishbank/api.js";
 import { authVb, type VbAuthDeps } from "../vishbank/auth.js";
 import { vbAsset } from "../vishbank/assets.js";
 import { logger } from "../logger.js";
+import type { AiKnowledge } from "../ai/knowledge.js";
 
 /** Сравнение секрета за постоянное время: по задержке ответа токен не подобрать. */
 function sameSecret(a: string, b: string): boolean {
@@ -72,6 +73,8 @@ export interface HttpDeps {
   maxBotToken?: string;
   /** Белый список (решение 180): пускать ли человека по его uid. Нет — пускать всех. */
   allows?: (uid: number) => boolean;
+  /** Знания для ВИШ AI (решение 192): GET /ai/knowledge с ключом AI_KNOWLEDGE_KEY. Нет — адреса нет. */
+  aiKnowledge?: { key: string; build: () => Promise<AiKnowledge> };
 }
 
 /** Имя, по которому пришёл запрос: X-Forwarded-Host от прокси, иначе Host; без порта, строчными. */
@@ -474,6 +477,28 @@ export function createHttpServer(deps: HttpDeps): Server {
       res.writeHead(status, { "Content-Type": type, "Content-Length": String(buf.length), "Cache-Control": status === 200 ? "private, max-age=300" : "no-store", ...extra });
       res.end(method === "HEAD" ? undefined : buf);
     };
+    // Знания для ВИШ AI: только с ключом; без настройки адрес выглядит несуществующим.
+    if (url.pathname === "/ai/knowledge") {
+      const ak = deps.aiKnowledge;
+      if (!ak) {
+        send(404, "not found", "text/plain; charset=utf-8", { "Cache-Control": "no-store" });
+        return;
+      }
+      const auth = req.headers.authorization ?? "";
+      const given = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (!given || !sameSecret(given, ak.key)) {
+        send(401, "unauthorized", "text/plain; charset=utf-8", { "Cache-Control": "no-store" });
+        return;
+      }
+      void ak
+        .build()
+        .then((k) => send(200, JSON.stringify(k), "application/json; charset=utf-8", { "Cache-Control": "no-store" }))
+        .catch((err: unknown) => {
+          logger.warn({ err: String(err) }, "ai knowledge failed");
+          if (!res.headersSent) send(500, "error", "text/plain; charset=utf-8", { "Cache-Control": "no-store" });
+        });
+      return;
+    }
     if (url.pathname === "/health") {
       const p = deps.repo.lastPollRun();
       // Слайды: сколько записей принято и когда последняя — чтобы после
