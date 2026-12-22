@@ -261,6 +261,42 @@ describe("сервер мини-приложения", () => {
     expect(h.store.messages(5, chatId)?.[0]?.file).toMatch(/a\.py/);
   });
 
+  it("несколько файлов: все доходят до модели, лимит файлов — один на сообщение", async () => {
+    const h = await harness();
+    const f = (name: string, text: string) => ({ name, type: "text/plain", data: Buffer.from(text).toString("base64") });
+    const res = await fetch(`${h.base}/api/send`, { method: "POST", headers: auth(5), body: JSON.stringify({ text: "сравни", files: [f("a.txt", "1"), f("b.txt", "2"), f("c.py", "3")] }) });
+    const ev = events(await res.text());
+    expect(ev.at(-1)).toMatchObject({ t: "done" });
+    expect(h.calls[0]!.files).toBe(3);
+    const chatId = (ev[0]!.chat as { id: string }).id;
+    expect(h.store.messages(5, chatId)?.[0]?.file).toBe("файл: a.txt, файл: b.txt, файл: c.py");
+    expect(h.usage.filesLeft(5)).toBe(9);
+    expect(JSON.stringify(h.logs)).not.toContain("a.txt");
+    expect(h.logs.find(([e]) => e === "web_reply")?.[1]).toMatchObject({ files: 3 });
+  });
+
+  it("больше 20 файлов, слишком много вместе или один плохой — 400/413 без вызова модели", async () => {
+    const h = await harness({ AI_WEB_MAX_TOTAL_MB: "1", AI_MAX_FILE_MB: "1" });
+    const f = (name: string, bytes = 1) => ({ name, type: "text/plain", data: Buffer.alloc(bytes, 97).toString("base64") });
+    const many = await fetch(`${h.base}/api/send`, { method: "POST", headers: auth(5), body: JSON.stringify({ text: "x", files: Array.from({ length: 21 }, (_, i) => f(`${i}.txt`)) }) });
+    expect(many.status).toBe(400);
+    expect((await many.json()).error).toMatch(/до 20 файлов/);
+    const big = await fetch(`${h.base}/api/send`, { method: "POST", headers: auth(5), body: JSON.stringify({ text: "x", files: [f("a.txt", 600_000), f("b.txt", 600_000)] }) });
+    expect(big.status).toBe(413);
+    expect((await big.json()).error).toMatch(/вместе больше 1 МБ/);
+    const bad = await fetch(`${h.base}/api/send`, { method: "POST", headers: auth(5), body: JSON.stringify({ text: "x", files: [f("ok.txt"), { name: "a.exe", type: "application/x-msdownload", data: "AAAA" }] }) });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toMatch(/«a\.exe»/);
+    expect(h.calls).toHaveLength(0);
+    expect(h.usage.left(5, false)).toBe(3);
+  });
+
+  it("настройки файлов приложения: 20 штук, 30 МБ, 100 стр. по умолчанию, не больше этого", () => {
+    const c = loadConfig(env);
+    expect([c.webMaxFiles, c.webMaxTotalMb, c.webMaxPages]).toEqual([20, 30, 100]);
+    expect(() => loadConfig({ ...env, AI_WEB_MAX_FILES: "50" })).toThrow(/AI_WEB_MAX_FILES/);
+  });
+
   it("остановленный ответ без токенов лимит не тратит", async () => {
     const h = await harness({}, { aborted: true, inputTokens: 0, outputTokens: 0, text: "" });
     await (await fetch(`${h.base}/api/send`, { method: "POST", headers: auth(5), body: JSON.stringify({ text: "x" }) })).text();

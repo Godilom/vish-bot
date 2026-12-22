@@ -64,9 +64,13 @@ function withKnowledge(system: string, knowledge: string | null): string {
   return knowledge ? `${system}\n\n${knowledge}` : system;
 }
 
-/** Ошибка сервиса с HTTP-кодом: в лог попадает только он (как status у ошибок SDK Anthropic). */
+/** Ошибка сервиса с HTTP-кодом и телом ошибки: в лог попадают только код и метки (errors.ts). */
 export class ApiStatusError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly error?: unknown,
+    readonly retryAfter?: number,
+  ) {
     super(`AI API: HTTP ${status}`);
   }
 }
@@ -110,8 +114,10 @@ export class OpenAICompat implements AiClient {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      throw new ApiStatusError(res.status);
+      // Тело ошибки — короткий JSON: в нём тип (лимит частоты или деньги кончились).
+      const body = await res.json().catch(() => undefined);
+      const ra = res.headers.get("retry-after");
+      throw new ApiStatusError(res.status, body, ra && /^\d{1,6}$/.test(ra) ? Number(ra) : undefined);
     }
     return res;
   }
@@ -152,7 +158,7 @@ export class OpenAICompat implements AiClient {
             continue;
           }
           // Часть сервисов (OpenRouter) шлёт ошибку внутрь уже открытого потока.
-          if (ev.error) throw new ApiStatusError(typeof ev.error.code === "number" ? ev.error.code : 0);
+          if (ev.error) throw new ApiStatusError(typeof ev.error.code === "number" ? ev.error.code : 0, { error: ev.error });
           if (ev.usage) usage = ev.usage;
           const choice = ev.choices?.[0];
           const delta = contentText(choice?.delta?.content);
