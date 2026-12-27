@@ -571,6 +571,14 @@ export class Repo {
     return row ? rowToUser(row) : null;
   }
 
+  /** То же, но только люди из Telegram: в МАКС ники свои, id там — uid моста (от 2^52). */
+  telegramUserByUsername(username: string): User | null {
+    const row = this.db
+      .prepare("SELECT * FROM users WHERE lower(username) = lower(?) AND id > 0 AND id < ? ORDER BY last_seen_at DESC LIMIT 1")
+      .get(username.replace(/^@/, ""), MAX_UID_BASE) as UserRow | undefined;
+    return row ? rowToUser(row) : null;
+  }
+
   userByCalToken(token: string): User | null {
     if (!token) return null;
     const row = this.db.prepare("SELECT * FROM users WHERE cal_token = ?").get(token) as UserRow | undefined;
