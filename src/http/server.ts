@@ -71,7 +71,7 @@ export interface HttpDeps {
   vbWhoIs?: VbAuthDeps["whoIs"];
   /** Токен бота МАКС — проверка подписи мини-приложения, открытого в МАКС. */
   maxBotToken?: string;
-  /** Белый список (решение 180): пускать ли человека по его uid. Нет — пускать всех. */
+  /** Белый список (решение 180): пускать ли человека по его uid. Нет — пускать всех. ВИШБанк список не спрашивает (решение 197). */
   allows?: (uid: number) => boolean;
   /** Знания для ВИШ AI (решение 192): GET /ai/knowledge с ключом AI_KNOWLEDGE_KEY. Нет — адреса нет. */
   aiKnowledge?: { key: string; build: () => Promise<AiKnowledge> };
@@ -420,7 +420,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       const auth = { tgToken: deps.botToken, maxToken: deps.maxBotToken, maxUid: (id: number) => deps.repo.knownMaxUid(id), whoIs: deps.vbWhoIs, isAnon: (uid: number) => deps.repo.getUser(uid)?.anon ?? false };
       const a = authVb(auth, String(body.initData ?? ""), String(body.platform ?? "tg"));
       if (!a.ok) return reply(a.status, { error: a.error });
-      if (deps.allows && !deps.allows(a.uid)) return reply(403, { error: "Нет доступа." });
+      // Белый список (deps.allows) здесь не проверяем: ВИШБанк открыт всем (решение 197).
       const now = Date.now();
       const hits = (vbHits.get(a.uid) ?? []).filter((t) => now - t < 60_000);
       hits.push(now);
